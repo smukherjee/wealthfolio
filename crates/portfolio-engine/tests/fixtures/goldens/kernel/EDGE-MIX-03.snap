@@ -368,7 +368,7 @@ baseline:
         quality: partial
   portfolio_flows:
     - date: 2025-01-03
-      inflow_base: "0"
-      outflow_base: "50"
+      inflow_base: "50"
+      outflow_base: "100"
       source: MIXED_EXACT
 scenario: EDGE-MIX-03
