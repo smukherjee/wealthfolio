@@ -1,5 +1,6 @@
 ---
 source: crates/portfolio-engine/tests/goldens.rs
+assertion_line: 34
 ---
 as_of: 2025-01-05
 base_currency: USD
@@ -183,11 +184,11 @@ baseline:
           fx_rate_to_base: "1"
           id: "in-1:short-1:0"
           lot_id: short-1
-          proceeds: "-42"
-          proceeds_base: "-42"
+          proceeds: "-40"
+          proceeds_base: "-40"
           quantity: "-4"
-          realized_pnl: "6"
-          realized_pnl_base: "6"
+          realized_pnl: "8"
+          realized_pnl_base: "8"
       flows:
         - date: 2025-01-03
           inflow_base: "100"
@@ -227,20 +228,20 @@ baseline:
             USD: "1043"
           cash_total_account_currency: "1043"
           cash_total_base_currency: "1043"
-          cost_basis: "63"
+          cost_basis: "65"
           date: 2025-01-03
-          net_contribution: "1111"
-          net_contribution_base: "1111"
+          net_contribution: "1113"
+          net_contribution_base: "1113"
           positions:
             x:
-              average_cost: "10.5"
+              average_cost: "10.83333333"
               contract_multiplier: "1"
-              cost_basis_account: "63"
-              cost_basis_base: "63"
+              cost_basis_account: "65"
+              cost_basis_base: "65"
               currency: USD
               is_alternative: false
               quantity: "6"
-              total_cost_basis: "63"
+              total_cost_basis: "65"
           source: CALCULATED
       lots:
         - asset_id: x
@@ -272,19 +273,19 @@ baseline:
           close_date: ~
           cost_per_unit: "10"
           currency: USD
-          fee_allocated: "3"
-          fee_allocated_base: "3"
+          fee_allocated: "5"
+          fee_allocated_base: "5"
           fx_rate_to_account: "1"
           fx_rate_to_base: "1"
           id: in-1
           is_closed: false
           open_activity_id: in-1
           open_date: 2025-01-03
-          original_cost_basis: "63"
-          original_cost_basis_base: "63"
+          original_cost_basis: "65"
+          original_cost_basis_base: "65"
           original_quantity: "6"
-          remaining_cost_basis: "63"
-          remaining_cost_basis_base: "63"
+          remaining_cost_basis: "65"
+          remaining_cost_basis_base: "65"
           remaining_quantity: "6"
           split_ratio: "1"
           tax_allocated: "0"
@@ -300,7 +301,7 @@ baseline:
             realized_pnl: "0"
             residual: "0"
             taxes: "0"
-            unrealized_pnl_change: "-63"
+            unrealized_pnl_change: "-65"
           basis_status: notApplicable
           is_holdings_mode: false
           is_mixed_tracking_mode: false
@@ -334,7 +335,7 @@ baseline:
             - date: 2025-01-05
               value: "-0.04785366"
           summary:
-            amount: "-63"
+            amount: "-65"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable
@@ -385,12 +386,12 @@ baseline:
           total_value_base: "1048"
           value_status: partialUnpriced
         - basis_status: complete
-          book_basis: "1106"
-          book_basis_base: "1106"
+          book_basis: "1108"
+          book_basis_base: "1108"
           cash_balance: "1043"
           cash_balance_base: "1043"
-          cost_basis: "63"
-          cost_basis_base: "63"
+          cost_basis: "65"
+          cost_basis_base: "65"
           date: 2025-01-03
           external_flow_source: COST_BASIS_FALLBACK
           external_inflow_base: "100"
@@ -398,19 +399,19 @@ baseline:
           fx_rate_to_base: "1"
           investment_market_value: "0"
           investment_market_value_base: "0"
-          net_contribution: "1111"
-          net_contribution_base: "1111"
+          net_contribution: "1113"
+          net_contribution_base: "1113"
           performance_eligible_value_base: "1043"
           total_value: "1043"
           total_value_base: "1043"
           value_status: partialUnpriced
         - basis_status: complete
-          book_basis: "1106"
-          book_basis_base: "1106"
+          book_basis: "1108"
+          book_basis_base: "1108"
           cash_balance: "1043"
           cash_balance_base: "1043"
-          cost_basis: "63"
-          cost_basis_base: "63"
+          cost_basis: "65"
+          cost_basis_base: "65"
           date: 2025-01-04
           external_flow_source: NO_FLOW
           external_inflow_base: "0"
@@ -418,19 +419,19 @@ baseline:
           fx_rate_to_base: "1"
           investment_market_value: "0"
           investment_market_value_base: "0"
-          net_contribution: "1111"
-          net_contribution_base: "1111"
+          net_contribution: "1113"
+          net_contribution_base: "1113"
           performance_eligible_value_base: "1043"
           total_value: "1043"
           total_value_base: "1043"
           value_status: partialUnpriced
         - basis_status: complete
-          book_basis: "1106"
-          book_basis_base: "1106"
+          book_basis: "1108"
+          book_basis_base: "1108"
           cash_balance: "1043"
           cash_balance_base: "1043"
-          cost_basis: "63"
-          cost_basis_base: "63"
+          cost_basis: "65"
+          cost_basis_base: "65"
           date: 2025-01-05
           external_flow_source: NO_FLOW
           external_inflow_base: "0"
@@ -438,8 +439,8 @@ baseline:
           fx_rate_to_base: "1"
           investment_market_value: "0"
           investment_market_value_base: "0"
-          net_contribution: "1111"
-          net_contribution_base: "1111"
+          net_contribution: "1113"
+          net_contribution_base: "1113"
           performance_eligible_value_base: "1043"
           total_value: "1043"
           total_value_base: "1043"
@@ -457,7 +458,7 @@ baseline:
         realized_pnl: "0"
         residual: "0"
         taxes: "0"
-        unrealized_pnl_change: "-63"
+        unrealized_pnl_change: "-65"
       basis_status: notApplicable
       is_holdings_mode: false
       is_mixed_tracking_mode: true
@@ -471,7 +472,7 @@ baseline:
         annualized_value_return: ~
         irr: ~
         twr: ~
-        value_return: "-0.05727273"
+        value_return: "-0.05909091"
       risk:
         drawdown_duration_days: ~
         max_drawdown: ~
@@ -481,12 +482,12 @@ baseline:
         volatility: ~
       series: []
       summary:
-        amount: "-63"
+        amount: "-65"
         amount_status: complete
         basis: mixed
         basis_status: notApplicable
         method: valueReturn
-        percent: "-0.05727273"
+        percent: "-0.05909091"
         percent_status: complete
         quality: partial
   portfolio_flows:
