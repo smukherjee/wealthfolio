@@ -19,10 +19,10 @@ baseline:
           id: "out-1:buy-1:0"
           lot_id: buy-1
           proceeds: "1005"
-          proceeds_base: "2010"
+          proceeds_base: "1005"
           quantity: "10"
           realized_pnl: "0"
-          realized_pnl_base: "1005"
+          realized_pnl_base: "0"
       flows:
         - date: 2025-01-08
           inflow_base: "0"
