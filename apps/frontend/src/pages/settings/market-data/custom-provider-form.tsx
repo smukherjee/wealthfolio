@@ -67,6 +67,9 @@ const sourceSchema = z.object({
   highPath: z.string().optional(),
   lowPath: z.string().optional(),
   volumePath: z.string().optional(),
+  rowFilterColumn: z.string().optional(),
+  rowFilterValue: z.string().optional(),
+  shareResponse: z.boolean().optional(),
   defaultPrice: z.coerce.number().optional(),
   dateTimezone: z.string().optional(),
 });
@@ -129,6 +132,9 @@ function emptySource(dateTimezoneDefault = ""): SourceFormValues {
     highPath: "",
     lowPath: "",
     volumePath: "",
+    rowFilterColumn: "",
+    rowFilterValue: "",
+    shareResponse: false,
     dateTimezone: dateTimezoneDefault,
   };
 }
@@ -155,6 +161,9 @@ function sourceDefaults(
         highPath: source.highPath ?? "",
         lowPath: source.lowPath ?? "",
         volumePath: source.volumePath ?? "",
+        rowFilterColumn: source.rowFilterColumn ?? "",
+        rowFilterValue: source.rowFilterValue ?? "",
+        shareResponse: source.shareResponse ?? false,
         defaultPrice: source.defaultPrice ?? undefined,
         dateTimezone: source.dateTimezone ?? "",
       }
@@ -189,6 +198,25 @@ function validateSource(
       "pricePath",
       t("settings:market_data_page.validation_price_path_required"),
     );
+  }
+  if (source.format === "csv") {
+    const hasFilterColumn = !!source.rowFilterColumn?.trim();
+    const hasFilterValue = !!source.rowFilterValue?.trim();
+    if (hasFilterColumn !== hasFilterValue) {
+      addSourceIssue(
+        ctx,
+        sourceKey,
+        hasFilterColumn ? "rowFilterValue" : "rowFilterColumn",
+        t("settings:market_data_page.validation_row_filter_incomplete"),
+      );
+    } else if (source.shareResponse && !hasFilterColumn) {
+      addSourceIssue(
+        ctx,
+        sourceKey,
+        "rowFilterColumn",
+        t("settings:market_data_page.validation_row_filter_incomplete"),
+      );
+    }
   }
   const headers = source.headers?.trim();
   if (headers) {
@@ -484,6 +512,9 @@ function CustomProviderFormContent({
         highPath: src.highPath || undefined,
         lowPath: src.lowPath || undefined,
         volumePath: src.volumePath || undefined,
+        rowFilterColumn: src.rowFilterColumn || undefined,
+        rowFilterValue: src.rowFilterValue || undefined,
+        shareResponse: src.shareResponse ?? undefined,
         defaultPrice: src.defaultPrice ?? undefined,
         dateTimezone: src.dateTimezone || undefined,
       });

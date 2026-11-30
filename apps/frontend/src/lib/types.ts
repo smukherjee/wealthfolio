@@ -1595,6 +1595,8 @@ export interface UpdateAssetProfile {
   quoteCcy?: string | null;
   instrumentType?: string | null;
   instrumentExchangeMic?: string | null;
+  /** Primary instrument symbol; null/undefined leaves the stored symbol alone. */
+  instrumentSymbol?: string | null;
   providerConfig?: Record<string, unknown> | null;
   metadata?: Record<string, unknown> | null;
 }

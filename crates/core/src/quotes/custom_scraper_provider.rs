@@ -1,19 +1,22 @@
 //! Custom scraper provider — runtime dispatch to user-defined JSON/HTML sources.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use log::debug;
 use rust_decimal::Decimal;
+use tokio::sync::Mutex;
 
 use crate::custom_provider::model::{
-    expand_template, extract_html_value, prepare_custom_provider_request, validate_url,
-    PreparedCustomProviderRequest, TemplateContext, CUSTOM_PROVIDER_USER_AGENT, MAX_RESPONSE_BYTES,
+    csv_row_filter_parts, expand_template, extract_html_value, prepare_custom_provider_request,
+    validate_url, PreparedCustomProviderRequest, TemplateContext, CUSTOM_PROVIDER_USER_AGENT,
+    MAX_RESPONSE_BYTES,
 };
 use crate::custom_provider::service::{
-    detect_html_locale, parse_csv_records, parse_number_string, resolve_csv_column,
+    detect_html_locale, filter_csv_records, parse_csv_records, parse_number_string,
+    resolve_csv_column,
 };
 use crate::custom_provider::store::CustomProviderRepository;
 use crate::custom_provider::CustomProviderSource;
@@ -26,11 +29,21 @@ use wealthfolio_market_data::{
     Quote as MarketQuote, QuoteContext, RateLimit,
 };
 
+const SHARED_CSV_TTL: Duration = Duration::from_secs(60 * 60);
+
+struct CachedCsvBody {
+    url: String,
+    body: String,
+    fetched_at: Instant,
+}
+
 /// Provider that dispatches to user-defined custom source configurations.
 pub struct CustomScraperProvider {
     repo: Arc<dyn CustomProviderRepository>,
     secret_store: Arc<dyn SecretStore>,
     client: reqwest::Client,
+    /// One bounded entry, held while downloading so concurrent assets share it.
+    shared_csv: Mutex<Option<CachedCsvBody>>,
 }
 
 impl CustomScraperProvider {
@@ -48,6 +61,7 @@ impl CustomScraperProvider {
             repo,
             secret_store,
             client,
+            shared_csv: Mutex::new(None),
         }
     }
 
@@ -163,6 +177,32 @@ impl CustomScraperProvider {
             provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
             message: format!("Response body is not valid UTF-8: {}", e),
         })
+    }
+
+    /// Share one whole-market CSV response between assets. The entry is bounded by
+    /// `MAX_RESPONSE_BYTES`; different or expired URLs are fetched and replace it.
+    async fn fetch_shared_csv_body(
+        &self,
+        request: &PreparedCustomProviderRequest,
+    ) -> Result<String, MarketDataError> {
+        let mut cached = self.shared_csv.lock().await;
+        if let Some(entry) = cached
+            .as_ref()
+            .filter(|entry| entry.url == request.url && entry.fetched_at.elapsed() < SHARED_CSV_TTL)
+        {
+            return Ok(entry.body.clone());
+        }
+
+        let body = self.fetch_body(request).await?;
+        // Match AMFI's behavior of caching only a response that parsed successfully.
+        if parse_csv_records(&body).is_some() {
+            *cached = Some(CachedCsvBody {
+                url: request.url.clone(),
+                body: body.clone(),
+                fetched_at: Instant::now(),
+            });
+        }
+        Ok(body)
     }
 
     /// Load and execute a source config, returning a single quote.
@@ -302,6 +342,30 @@ impl CustomScraperProvider {
             crate::custom_provider::model::PrepareRequestError::Header(error) => error,
         })?;
 
+        let row_filter = csv_row_filter_parts(
+            &source.format,
+            source.row_filter_column.as_deref(),
+            source.row_filter_value.as_deref(),
+        )
+        .map_err(|message| MarketDataError::ValidationFailed {
+            message: message.to_string(),
+        })?;
+        let row_filter = row_filter
+            .map(|(column, value)| {
+                let column = expand_template(column, &tctx).map_err(|error| {
+                    MarketDataError::ValidationFailed {
+                        message: error.to_string(),
+                    }
+                })?;
+                let value = expand_template(value, &tctx).map_err(|error| {
+                    MarketDataError::ValidationFailed {
+                        message: error.to_string(),
+                    }
+                })?;
+                Ok::<_, MarketDataError>((column, value))
+            })
+            .transpose()?;
+
         validate_url(&request.url).map_err(|e| MarketDataError::ProviderError {
             provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
             message: e.to_string(),
@@ -312,7 +376,20 @@ impl CustomScraperProvider {
             request.url, symbol
         );
 
-        let body = match self.fetch_body(&request).await {
+        let share_csv_response = source.format == "csv"
+            && source.share_response == Some(true)
+            && row_filter.is_some()
+            && matches!(source.method, crate::custom_provider::HttpMethod::Get)
+            && !source
+                .headers
+                .as_deref()
+                .is_some_and(|headers| !headers.trim().is_empty());
+        let response = if share_csv_response {
+            self.fetch_shared_csv_body(&request).await
+        } else {
+            self.fetch_body(&request).await
+        };
+        let body = match response {
             Ok(b) => b,
             Err(e) => {
                 // Fall back to default_price on fetch failure
@@ -353,7 +430,14 @@ impl CustomScraperProvider {
                 Ok(rows_to_quotes(rows, source, &currency))
             }
             "csv" => {
-                let rows = extract_csv_rows(&body, source, locale_ref);
+                let rows = extract_csv_rows(
+                    &body,
+                    source,
+                    locale_ref,
+                    row_filter
+                        .as_ref()
+                        .map(|(column, value)| (column.as_str(), value.as_str())),
+                );
                 if rows.is_empty() {
                     return Err(MarketDataError::ProviderError {
                         provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
@@ -999,10 +1083,18 @@ fn extract_csv_rows(
     body: &str,
     source: &CustomProviderSource,
     locale: Option<&str>,
+    row_filter: Option<(&str, &str)>,
 ) -> Vec<ExtractedRow> {
     let records = match parse_csv_records(body) {
         Some(r) => r,
         None => return Vec::new(),
+    };
+    let records = match row_filter {
+        Some((column, value)) => match filter_csv_records(records, column, value) {
+            Some(filtered) => filtered,
+            None => return Vec::new(),
+        },
+        None => records,
     };
     if records.len() < 2 {
         return Vec::new();
@@ -1249,6 +1341,9 @@ mod tests {
             high_path: None,
             low_path: None,
             volume_path: None,
+            row_filter_column: None,
+            row_filter_value: None,
+            share_response: None,
             default_price: None,
             date_timezone: None,
         }
@@ -1541,6 +1636,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn latest_quotes_share_one_csv_download_and_keep_asset_rows() {
+        use std::io::{Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let bytes_read = stream.read(&mut request).unwrap();
+            assert!(
+                String::from_utf8_lossy(&request[..bytes_read]).starts_with("GET /bhavcopy.csv ")
+            );
+            let body = concat!(
+                "SYMBOL, SERIES, DATE1, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, CLOSE_PRICE, TTL_TRD_QNTY\n",
+                "360ONE, EQ, 02-Jan-2024, 1230.00, 1250.00, 1220.00, 1240.00, 100\n",
+                "SGBAUG28V, GB, 02-Jan-2024, 6286.42, 6332.00, 6286.42, 6328.36, 887\n",
+                "SGBAPR28I, GB, 02-Jan-2024, 6450.00, 6450.00, 6405.00, 6423.78, 89\n",
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            std::thread::sleep(Duration::from_millis(50));
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+
+        let mut source =
+            source_with_url("nse", "latest", &format!("http://{address}/bhavcopy.csv"));
+        source.format = "csv".to_string();
+        source.price_path = "CLOSE_PRICE".to_string();
+        source.date_path = Some("DATE1".to_string());
+        source.date_format = Some("%d-%b-%Y".to_string());
+        source.date_timezone = Some("Asia/Kolkata".to_string());
+        source.open_path = Some("OPEN_PRICE".to_string());
+        source.high_path = Some("HIGH_PRICE".to_string());
+        source.low_path = Some("LOW_PRICE".to_string());
+        source.volume_path = Some("TTL_TRD_QNTY".to_string());
+        source.row_filter_column = Some("SYMBOL".to_string());
+        source.row_filter_value = Some("{SYMBOL}".to_string());
+        source.share_response = Some(true);
+        let mut config = provider_with_scope("nse", false, "http://unused.test");
+        config.sources = vec![source];
+        let repo = Arc::new(MockCustomProviderRepository {
+            providers: vec![config],
+        });
+        let provider = CustomScraperProvider::new(repo, Arc::new(MockSecretStore));
+        let mut context = equity_context(Some("nse"));
+        context.instrument = InstrumentId::Equity {
+            ticker: Arc::from("SGBAUG28V"),
+            mic: None,
+        };
+        context.identifiers.isin = None;
+        context.currency_hint = Some(Cow::Borrowed("INR"));
+        let instrument = ProviderInstrument::EquitySymbol {
+            symbol: Arc::from("SGBAUG28V"),
+        };
+
+        let mut second_context = equity_context(Some("nse"));
+        second_context.instrument = InstrumentId::Equity {
+            ticker: Arc::from("SGBAPR28I"),
+            mic: None,
+        };
+        second_context.identifiers.isin = None;
+        second_context.currency_hint = Some(Cow::Borrowed("INR"));
+        let second_instrument = ProviderInstrument::EquitySymbol {
+            symbol: Arc::from("SGBAPR28I"),
+        };
+
+        let (first_result, second_result) = tokio::join!(
+            provider.get_latest_quote(&context, instrument),
+            provider.get_latest_quote(&second_context, second_instrument)
+        );
+        let quote = first_result.unwrap();
+        let second_quote = second_result.unwrap();
+        server.join().unwrap();
+
+        assert_eq!(quote.close, Decimal::new(632836, 2));
+        assert_eq!(quote.open, Some(Decimal::new(628642, 2)));
+        assert_eq!(quote.high, Some(Decimal::new(6332, 0)));
+        assert_eq!(quote.low, Some(Decimal::new(628642, 2)));
+        assert_eq!(quote.volume, Some(Decimal::new(887, 0)));
+        assert_eq!(quote.currency, "INR");
+        assert_eq!(quote.timestamp.date_naive(), ymd(2024, 1, 2));
+        assert_eq!(second_quote.close, Decimal::new(642378, 2));
+        assert_eq!(second_quote.currency, "INR");
+        assert_eq!(second_quote.timestamp.date_naive(), ymd(2024, 1, 2));
+    }
+
+    #[tokio::test]
     async fn leftover_custom_code_under_another_provider_sends_no_request() {
         // The security now prefers Yahoo but its config still carries the old code.
         let repo = Arc::new(MockCustomProviderRepository {
@@ -1635,6 +1820,9 @@ mod tests {
             high_path: None,
             low_path: None,
             volume_path: None,
+            row_filter_column: None,
+            row_filter_value: None,
+            share_response: None,
             default_price: None,
             date_timezone: None,
         };
@@ -1729,6 +1917,35 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].close, 123.45);
         assert_eq!(currency, "USD");
+    }
+
+    #[test]
+    fn extract_csv_rows_selects_only_the_requested_sgb() {
+        let body = concat!(
+            "SYMBOL, SERIES, DATE1, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, CLOSE_PRICE, TTL_TRD_QNTY\n",
+            "360ONE, EQ, 02-Jan-2024, 1230.00, 1250.00, 1220.00, 1240.00, 100\n",
+            "SGBAUG28V, GB, 02-Jan-2024, 6286.42, 6332.00, 6286.42, 6328.36, 887\n",
+        );
+        let mut source = json_source("CLOSE_PRICE");
+        source.format = "csv".to_string();
+        source.date_path = Some("DATE1".to_string());
+        source.date_format = Some("%d-%b-%Y".to_string());
+        source.open_path = Some("OPEN_PRICE".to_string());
+        source.high_path = Some("HIGH_PRICE".to_string());
+        source.low_path = Some("LOW_PRICE".to_string());
+        source.volume_path = Some("TTL_TRD_QNTY".to_string());
+
+        let rows = extract_csv_rows(body, &source, None, Some(("SYMBOL", " sgbaug28v ")));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].date, Some(ymd(2024, 1, 2)));
+        assert_eq!(rows[0].close, 6328.36);
+        assert_eq!(rows[0].open, Some(6286.42));
+        assert_eq!(rows[0].high, Some(6332.0));
+        assert_eq!(rows[0].low, Some(6286.42));
+        assert_eq!(rows[0].volume, Some(887.0));
+
+        assert!(extract_csv_rows(body, &source, None, Some(("SYMBOL", "MISSING"))).is_empty());
+        assert_eq!(extract_csv_rows(body, &source, None, None).len(), 2);
     }
 
     #[test]

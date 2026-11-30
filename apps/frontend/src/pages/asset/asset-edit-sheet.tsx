@@ -7,6 +7,7 @@ import { MultiSelectTaxonomy } from "@/components/classification/multi-select-ta
 import { SingleSelectTaxonomy } from "@/components/classification/single-select-taxonomy";
 import { AssetLogoDialog } from "@/components/asset-logo/asset-logo-dialog";
 import { EditableTickerAvatar } from "@/components/asset-logo/editable-ticker-avatar";
+import TickerSearchInput from "@/components/ticker-search";
 import { useCustomProviders } from "@/hooks/use-custom-providers";
 import { useMarketDataProviders } from "@/hooks/use-market-data-providers";
 import { useTaxonomies } from "@/hooks/use-taxonomies";
@@ -101,29 +102,37 @@ const QuoteMode = {
 type QuoteMode = (typeof QuoteMode)[keyof typeof QuoteMode];
 
 const assetFormSchema = (t: TFunction) =>
-  z.object({
-    name: z.string().optional(),
-    notes: z.string().optional(),
-    isin: z.string().optional(),
-    instrumentType: z.string().optional(),
-    quoteCcy: z.string().min(1, t("asset:editSheet.currency_required")),
-    instrumentExchangeMic: z.string().optional(),
-    quoteMode: z.enum([QuoteMode.MARKET, QuoteMode.MANUAL]),
-    preferredProvider: z.string().optional(),
-    providerConfig: z.array(providerOverrideSchema).optional(),
-    // Optional/nullable is load-bearing: the Market Data tab submits this same
-    // form, and a blocking error here would fail that save with no visible
-    // FormMessage on that tab.
-    contractMultiplier: z.coerce
-      .number()
-      .positive({ message: t("activity:form.err_multiplier_gt_zero") })
-      .optional()
-      .nullable(),
-    maturityDate: z.date().optional().nullable(),
-    // min(0), not positive(): zero-coupon T-bills are valid and common.
-    couponRate: z.coerce.number().min(0).optional().nullable(),
-    couponFrequency: z.string().optional(),
-  });
+  z
+    .object({
+      name: z.string().optional(),
+      notes: z.string().optional(),
+      isin: z.string().optional(),
+      symbol: z.string().optional(),
+      instrumentType: z.string().optional(),
+      quoteCcy: z.string().min(1, t("asset:editSheet.currency_required")),
+      instrumentExchangeMic: z.string().optional(),
+      quoteMode: z.enum([QuoteMode.MARKET, QuoteMode.MANUAL]),
+      preferredProvider: z.string().optional(),
+      providerConfig: z.array(providerOverrideSchema).optional(),
+      // Optional/nullable is load-bearing: the Market Data tab submits this same
+      // form, and a blocking error here would fail that save with no visible
+      // FormMessage on that tab.
+      contractMultiplier: z.coerce
+        .number()
+        .positive({ message: t("activity:form.err_multiplier_gt_zero") })
+        .optional()
+        .nullable(),
+      maturityDate: z.date().optional().nullable(),
+      // min(0), not positive(): zero-coupon T-bills are valid and common.
+      couponRate: z.coerce.number().min(0).optional().nullable(),
+      couponFrequency: z.string().optional(),
+    })
+    // A market-quoted asset resolves its quotes from a symbol; a manual one
+    // does not, so the symbol is optional there.
+    .refine(
+      (values) => values.quoteMode === QuoteMode.MANUAL || (values.symbol?.trim().length ?? 0) > 0,
+      { message: t("common:component.symbol_required"), path: ["symbol"] },
+    );
 
 type AssetFormValues = z.infer<ReturnType<typeof assetFormSchema>>;
 type ProviderOverride = z.infer<typeof providerOverrideSchema>;
@@ -611,6 +620,7 @@ export function AssetEditSheet({
       name: asset?.name ?? "",
       notes: asset?.notes ?? "",
       isin: extractIsin(asset?.metadata),
+      symbol: asset?.instrumentSymbol ?? "",
       instrumentType: asset?.instrumentType ?? "",
       quoteCcy: asset?.quoteCcy ?? "",
       instrumentExchangeMic: normalizeMic(asset?.instrumentExchangeMic),
@@ -638,6 +648,7 @@ export function AssetEditSheet({
   // Instrument type drives the multiplier default (100 for options, 1 otherwise),
   // so read the live form value rather than the persisted one.
   const watchedInstrumentType = form.watch("instrumentType");
+  const watchedExchangeMic = form.watch("instrumentExchangeMic");
   const defaultMultiplier = instrumentDefaultMultiplier(watchedInstrumentType);
 
   // Reset form when asset changes
@@ -647,6 +658,7 @@ export function AssetEditSheet({
         name: asset.name ?? "",
         notes: asset.notes ?? "",
         isin: extractIsin(asset.metadata),
+        symbol: asset.instrumentSymbol ?? "",
         instrumentType: asset.instrumentType ?? "",
         quoteCcy: asset.quoteCcy ?? "",
         instrumentExchangeMic: normalizeMic(asset.instrumentExchangeMic),
@@ -687,6 +699,8 @@ export function AssetEditSheet({
         values.instrumentType || asset.instrumentType,
       );
       const normalizedMic = normalizeMic(values.instrumentExchangeMic);
+      // The new primary instrument symbol; empty means "keep the stored one".
+      const symbolTrimmed = values.symbol?.trim() ?? "";
 
       try {
         // Merge ISIN into existing metadata without clobbering other fields
@@ -735,6 +749,13 @@ export function AssetEditSheet({
           instrumentType: values.instrumentType || null,
           quoteMode: values.quoteMode,
           quoteCcy: values.quoteCcy,
+          // Re-points the asset's primary instrument identity: send the new
+          // symbol only when edited and non-empty, never null — an untouched
+          // field leaves the stored symbol alone.
+          instrumentSymbol:
+            symbolTrimmed && symbolTrimmed !== (asset.instrumentSymbol ?? "").trim()
+              ? symbolTrimmed
+              : undefined,
           // null clears the exchange, so send it only when there is one to
           // clear; an untouched empty field leaves a newer stored one alone.
           instrumentExchangeMic:
@@ -933,15 +954,52 @@ export function AssetEditSheet({
                     /* Regular assets: Symbol, Currency, Name, Notes, Asset Type, Exchange */
                     <div className="space-y-6">
                       <div className="grid gap-4 md:grid-cols-2">
+                        {/* Symbol: re-pointing the primary instrument symbol is
+                          a search-resolved decision, so the field is the
+                          shared ticker search. Picking a result also fills the
+                          exchange and quote currency the result carries. */}
                         <div className="space-y-2">
                           <label className="text-sm font-medium">
                             {t("asset:editSheet.symbol")}
                           </label>
-                          <Input
-                            aria-label={t("asset:editSheet.symbol")}
-                            value={asset.displayCode ?? ""}
-                            disabled
-                            className="bg-muted/50"
+                          <FormField
+                            control={form.control}
+                            name="symbol"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormControl>
+                                  <TickerSearchInput
+                                    aria-label={t("asset:editSheet.symbol")}
+                                    value={field.value ?? ""}
+                                    selectedExchangeMic={
+                                      normalizeMic(watchedExchangeMic) || undefined
+                                    }
+                                    onSelectResult={(symbol, result) => {
+                                      if (symbol) {
+                                        field.onChange(symbol);
+                                      }
+                                      // Only overwrite what the result carries.
+                                      if (result?.exchangeMic) {
+                                        form.setValue(
+                                          "instrumentExchangeMic",
+                                          normalizeMic(result.exchangeMic),
+                                          { shouldDirty: true },
+                                        );
+                                      }
+                                      if (result?.currency) {
+                                        form.setValue("quoteCcy", result.currency, {
+                                          shouldDirty: true,
+                                          shouldValidate: true,
+                                        });
+                                      }
+                                    }}
+                                    onClear={() => field.onChange("")}
+                                    data-testid="asset-symbol-picker"
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
                           />
                         </div>
                         <FormField

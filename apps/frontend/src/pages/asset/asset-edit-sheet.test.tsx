@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@/test/render";
 import { Activity, useState, type ReactNode } from "react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Asset } from "@/lib/types";
+import type { Asset, SymbolSearchResult } from "@/lib/types";
 import { AssetEditSheet } from "./asset-edit-sheet";
 
 const mutateAsync = vi.fn();
@@ -25,12 +26,34 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => ({
 vi.mock("@/adapters", () => ({
   getExchanges: vi.fn().mockResolvedValue([]),
   resolveSymbolQuote: vi.fn(),
+  searchTicker: vi.fn().mockResolvedValue([]),
   logger: { error: vi.fn() },
 }));
 
-vi.mock("@tanstack/react-query", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQuery: () => ({ data: [], isLoading: false }),
+// The ticker search behind the Symbol field serves its results from this map;
+// every other query returns an empty result set as before.
+const tickerSearchResults = new Map<string, SymbolSearchResult[]>();
+
+vi.mock("@tanstack/react-query", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-query")>();
+  return {
+    ...actual,
+    useQuery: ({ queryKey }: { queryKey?: unknown }) => {
+      const keys = Array.isArray(queryKey) ? queryKey : [];
+      if (keys[0] === "ticker-search") {
+        return {
+          data: tickerSearchResults.get(String(keys[1] ?? "")),
+          isLoading: false,
+          isError: false,
+        };
+      }
+      return { data: [], isLoading: false };
+    },
+  };
+});
+
+vi.mock("@/lib/settings-provider", () => ({
+  useSettingsContext: () => ({ settings: { baseCurrency: "USD" } }),
 }));
 
 vi.mock("@/components/asset-logo/asset-logo-dialog", () => ({ AssetLogoDialog: () => null }));
@@ -47,6 +70,17 @@ vi.mock("./hooks/use-asset-profile-mutations", () => ({
   }),
 }));
 
+if (typeof ResizeObserver === "undefined") {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as typeof ResizeObserver;
+}
+if (!HTMLElement.prototype.scrollIntoView) {
+  HTMLElement.prototype.scrollIntoView = () => undefined;
+}
+
 const completeOption = {
   underlyingAssetId: "AAPL",
   expiration: "2026-12-18",
@@ -61,6 +95,9 @@ function buildAsset(overrides: Partial<Asset> = {}): Asset {
     kind: "INVESTMENT",
     name: "Test Asset",
     displayCode: "TEST",
+    // A market-quoted asset always carries a primary instrument symbol; the
+    // form requires one when quote mode is MARKET.
+    instrumentSymbol: "TEST",
     notes: "",
     isActive: true,
     quoteMode: "MARKET",
@@ -407,5 +444,64 @@ describe("AssetEditSheet exchange", () => {
     const payload = mutateAsync.mock.calls.at(-1)![0];
     expect(payload).toMatchObject({ name: "Renamed" });
     expect(payload.instrumentExchangeMic).toBeUndefined();
+  });
+});
+
+describe("AssetEditSheet symbol", () => {
+  beforeEach(() => {
+    mutateAsync.mockReset();
+    mutateAsync.mockResolvedValue(undefined);
+    tickerSearchResults.clear();
+  });
+
+  it("sends the edited symbol with the search result's exchange and currency", async () => {
+    tickerSearchResults.set("PGIM", [
+      {
+        symbol: "0P00011MAT.BO",
+        longName: "PGIM India Midcap Fund Dir Gr",
+        shortName: "PGIM India Midcap Fund Dir Gr",
+        exchange: "BOM",
+        exchangeMic: "XBOM",
+        currency: "INR",
+        quoteType: "FUND",
+        index: "BOM",
+        score: 10,
+        typeDisplay: "Fund",
+      },
+    ]);
+    renderSheet(buildAsset({ instrumentSymbol: "TEST" }));
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("combobox", { name: "Symbol" }));
+    const searchInput = await screen.findByPlaceholderText("Search for symbol");
+    // The picker seeds its query with the current symbol; clear it first.
+    await user.clear(searchInput);
+    await user.type(searchInput, "PGIM");
+    const resultItem = await screen.findByText("PGIM India Midcap Fund Dir Gr");
+    // userEvent refuses pointer-events:none content (base-ui popup in jsdom),
+    // so the search result is clicked with a plain DOM event.
+    fireEvent.click(resultItem);
+
+    // The trigger shows the pick, and the exchange and currency followed it.
+    expect(screen.getByRole("combobox", { name: "Symbol" })).toHaveTextContent("0P00011MAT.BO");
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    const payload = mutateAsync.mock.calls.at(-1)![0];
+    expect(payload).toMatchObject({
+      instrumentSymbol: "0P00011MAT.BO",
+      instrumentExchangeMic: "XBOM",
+      quoteCcy: "INR",
+    });
+  });
+
+  it("omits instrumentSymbol when the symbol is untouched", async () => {
+    renderSheet(buildAsset({ instrumentSymbol: "TEST" }));
+    setInputValue(screen.getByRole("textbox", { name: /^name$/i }), "Renamed");
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    const payload = mutateAsync.mock.calls.at(-1)![0];
+    expect(payload).toMatchObject({ name: "Renamed" });
+    expect(payload.instrumentSymbol).toBeUndefined();
   });
 });

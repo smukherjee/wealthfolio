@@ -133,16 +133,17 @@ export function useSourceRuntime({
 
   const urlTemplate = form.watch(`${prefix}.url`) ?? "";
   const bodyTemplate = form.watch(`${prefix}.body`) ?? "";
+  const rowFilterValue = form.watch(`${prefix}.rowFilterValue`) ?? "";
   const method = form.watch(`${prefix}.method`) ?? "GET";
 
   const extraPlaceholders = useMemo(() => {
-    const templates = `${urlTemplate}\n${method === "POST" ? bodyTemplate : ""}`;
+    const templates = `${urlTemplate}\n${method === "POST" ? bodyTemplate : ""}\n${rowFilterValue}`;
     return {
       isin: templates.includes("{ISIN}"),
       mic: templates.includes("{MIC}"),
       currency: templates.includes("{CURRENCY}") || templates.includes("{currency}"),
     };
-  }, [urlTemplate, bodyTemplate, method]);
+  }, [urlTemplate, bodyTemplate, rowFilterValue, method]);
 
   const expandedUrl = useMemo(() => {
     return expandTemplatePlaceholders(urlTemplate, {
@@ -175,6 +176,8 @@ export function useSourceRuntime({
     const pricePathCurrent = form.getValues(`${prefix}.pricePath`);
     const method = form.getValues(`${prefix}.method`) ?? "GET";
     const body = form.getValues(`${prefix}.body`);
+    const rowFilterColumn = form.getValues(`${prefix}.rowFilterColumn`);
+    const rowFilterValue = form.getValues(`${prefix}.rowFilterValue`);
 
     setTestResult(null);
     setFetchError(null);
@@ -193,6 +196,8 @@ export function useSourceRuntime({
         headers: headers || undefined,
         method,
         body: body || undefined,
+        rowFilterColumn: rowFilterColumn || undefined,
+        rowFilterValue: rowFilterValue || undefined,
         isin: inputsState.isin || undefined,
         mic: inputsState.mic || undefined,
       },
@@ -284,6 +289,8 @@ export function useSourceRuntime({
             headers: values?.headers || undefined,
             method: values?.method ?? "GET",
             body: values?.body || undefined,
+            rowFilterColumn: values?.rowFilterColumn || undefined,
+            rowFilterValue: values?.rowFilterValue || undefined,
             isin: inputsState.isin || undefined,
             mic: inputsState.mic || undefined,
             openPath: values?.openPath || undefined,
@@ -388,6 +395,9 @@ export function useSourceRuntime({
       form.setValue(`${prefix}.highPath`, t.highPath ?? "");
       form.setValue(`${prefix}.lowPath`, t.lowPath ?? "");
       form.setValue(`${prefix}.volumePath`, t.volumePath ?? "");
+      form.setValue(`${prefix}.rowFilterColumn`, "");
+      form.setValue(`${prefix}.rowFilterValue`, "");
+      form.setValue(`${prefix}.shareResponse`, false);
       form.setValue(`${prefix}.headers`, t.headers ?? "");
       form.setValue(`${prefix}.method`, t.method ?? "GET");
       form.setValue(`${prefix}.body`, t.body ?? "");

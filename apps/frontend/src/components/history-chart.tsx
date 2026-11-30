@@ -163,13 +163,24 @@ export function HistoryChart({
   const fillGradientId = `historyFill-${id}`;
   const strokeGradientId = `historyStroke-${id}`;
   const data = useMemo(() => sourceData.filter((point) => !point.isUnavailable), [sourceData]);
-  const plotData = useMemo(
-    () =>
-      sourceData.map((point) =>
-        point.isUnavailable ? { ...point, totalValue: null, netContribution: null } : point,
-      ),
-    [sourceData],
-  );
+  const plotData = useMemo(() => {
+    const compacted: HistoryChartData[] = [];
+    let inUnavailableRun = false;
+    for (const point of sourceData) {
+      if (point.isUnavailable) {
+        // One blank category preserves the gap without letting a long unknown
+        // run push the known history into a small part of the chart.
+        if (inUnavailableRun) continue;
+        inUnavailableRun = true;
+      } else {
+        inUnavailableRun = false;
+      }
+      compacted.push(point);
+    }
+    return compacted.map((point) =>
+      point.isUnavailable ? { ...point, totalValue: null, netContribution: null } : point,
+    );
+  }, [sourceData]);
   const scaleConfig = useMemo(
     () =>
       getAutomaticHistoryChartScale(data, {

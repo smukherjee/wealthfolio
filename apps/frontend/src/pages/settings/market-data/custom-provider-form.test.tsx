@@ -158,6 +158,45 @@ describe("CustomProviderForm", () => {
     ]);
   }, 10_000);
 
+  it("sends and saves the CSV row selector", async () => {
+    const user = userEvent.setup();
+    render(<CustomProviderForm open onOpenChange={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: /^csv/i }));
+    setInputValue(
+      screen.getByLabelText(/url template/i),
+      "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{TODAY:%d%m%Y}.csv",
+    );
+    setInputValue(screen.getByPlaceholderText("Close"), "CLOSE_PRICE");
+    setInputValue(screen.getByPlaceholderText("e.g. AAPL"), "SGBAUG28V");
+    await user.click(screen.getByRole("button", { name: /more mappings/i }));
+    setInputValue(screen.getByLabelText(/match column/i), "SYMBOL");
+    setInputValue(screen.getByLabelText(/match value/i), "{SYMBOL}");
+    await user.click(screen.getByRole("switch", { name: /share identical downloads/i }));
+
+    await user.click(screen.getByRole("button", { name: /^fetch$/i }));
+    expect(testSource).toHaveBeenCalledWith(
+      expect.objectContaining({
+        format: "csv",
+        symbol: "SGBAUG28V",
+        rowFilterColumn: "SYMBOL",
+        rowFilterValue: "{SYMBOL}",
+      }),
+      expect.any(Object),
+    );
+
+    const payload = await submittedPayload();
+    expect(payload.sources[0]).toEqual(
+      expect.objectContaining({
+        format: "csv",
+        pricePath: "CLOSE_PRICE",
+        rowFilterColumn: "SYMBOL",
+        rowFilterValue: "{SYMBOL}",
+        shareResponse: true,
+      }),
+    );
+  });
+
   it("shows body-only identity inputs and passes them to the source tester", async () => {
     const user = userEvent.setup();
 

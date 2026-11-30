@@ -61,4 +61,46 @@ describe("HistoryChart incomplete values", () => {
     const domain: number[] = JSON.parse(screen.getByTestId("domain").textContent ?? "[]");
     expect(Math.max(...domain)).toBeLessThan(1000);
   });
+
+  it("uses one blank category for each consecutive unavailable run", () => {
+    const unavailable = (date: string) => ({
+      date,
+      totalValue: 999999999,
+      netContribution: 999999999,
+      currency: "AED",
+      isUnavailable: true,
+    });
+    const available = (date: string, totalValue: number) => ({
+      date,
+      totalValue,
+      netContribution: totalValue / 2,
+      currency: "AED",
+    });
+
+    render(
+      <HistoryChart
+        data={[
+          unavailable("2026-01-01"),
+          unavailable("2026-01-02"),
+          unavailable("2026-01-03"),
+          available("2026-01-04", 100),
+          unavailable("2026-01-05"),
+          unavailable("2026-01-06"),
+          available("2026-01-07", 150),
+          unavailable("2026-01-08"),
+          unavailable("2026-01-09"),
+        ]}
+      />,
+    );
+
+    const points = JSON.parse(screen.getByTestId("points").textContent ?? "[]");
+    expect(points).toEqual([
+      expect.objectContaining({ date: "2026-01-01", totalValue: null }),
+      expect.objectContaining({ date: "2026-01-04", totalValue: 100 }),
+      expect.objectContaining({ date: "2026-01-05", totalValue: null }),
+      expect.objectContaining({ date: "2026-01-07", totalValue: 150 }),
+      expect.objectContaining({ date: "2026-01-08", totalValue: null }),
+    ]);
+    expect(screen.getByTestId("totalValue")).toHaveTextContent("false");
+  });
 });

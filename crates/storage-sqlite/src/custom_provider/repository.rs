@@ -85,6 +85,9 @@ fn to_domain_sources(
             high_path: s.high_path,
             low_path: s.low_path,
             volume_path: s.volume_path,
+            row_filter_column: s.row_filter_column,
+            row_filter_value: s.row_filter_value,
+            share_response: s.share_response,
             default_price: s.default_price,
             date_timezone: s.date_timezone,
         })
@@ -441,6 +444,32 @@ mod tests {
         assert!(edited.use_as_fallback);
         assert_eq!(edited.sources[0].url, "https://fund.test/v2/{ISIN}");
         assert!(repo.get_all().unwrap()[0].use_as_fallback);
+    }
+
+    #[tokio::test]
+    async fn csv_row_filter_survives_the_storage_round_trip() {
+        let (repo, _dir) = create_test_repository();
+        let mut source = latest_source("https://nse.test/{SYMBOL}");
+        source.format = "csv".to_string();
+        source.price_path = "CLOSE_PRICE".to_string();
+        source.row_filter_column = Some("SYMBOL".to_string());
+        source.row_filter_value = Some("{SYMBOL}".to_string());
+        source.share_response = Some(true);
+        let mut payload = new_provider("nse", Some(false));
+        payload.sources = vec![source];
+
+        repo.create(&payload).await.unwrap();
+
+        let stored = repo.get_all().unwrap().remove(0);
+        assert_eq!(
+            stored.sources[0].row_filter_column.as_deref(),
+            Some("SYMBOL")
+        );
+        assert_eq!(
+            stored.sources[0].row_filter_value.as_deref(),
+            Some("{SYMBOL}")
+        );
+        assert_eq!(stored.sources[0].share_response, Some(true));
     }
 
     #[tokio::test]

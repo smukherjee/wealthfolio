@@ -74,6 +74,25 @@ pub struct TemplateContext<'a> {
     pub to: Option<&'a str>,
 }
 
+/// Return the configured CSV row selector, rejecting a partial configuration.
+/// Non-CSV formats ignore these fields so changing source type does not affect them.
+pub fn csv_row_filter_parts<'a>(
+    format: &str,
+    column: Option<&'a str>,
+    value: Option<&'a str>,
+) -> std::result::Result<Option<(&'a str, &'a str)>, &'static str> {
+    if format != "csv" {
+        return Ok(None);
+    }
+    let column = column.map(str::trim).filter(|value| !value.is_empty());
+    let value = value.map(str::trim).filter(|value| !value.is_empty());
+    match (column, value) {
+        (None, None) => Ok(None),
+        (Some(column), Some(value)) => Ok(Some((column, value))),
+        _ => Err("CSV row selection requires both match column and match value"),
+    }
+}
+
 #[derive(Debug, Error)]
 #[error("Invalid date format '{format}' in {{{variable}:{format}}}")]
 pub struct TemplateExpansionError {
@@ -348,6 +367,12 @@ pub struct CustomProviderSource {
     pub high_path: Option<String>,
     pub low_path: Option<String>,
     pub volume_path: Option<String>,
+    #[serde(default)]
+    pub row_filter_column: Option<String>,
+    #[serde(default)]
+    pub row_filter_value: Option<String>,
+    #[serde(default)]
+    pub share_response: Option<bool>,
     pub default_price: Option<f64>,
     pub date_timezone: Option<String>,
 }
@@ -423,6 +448,12 @@ pub struct NewCustomProviderSource {
     pub high_path: Option<String>,
     pub low_path: Option<String>,
     pub volume_path: Option<String>,
+    #[serde(default)]
+    pub row_filter_column: Option<String>,
+    #[serde(default)]
+    pub row_filter_value: Option<String>,
+    #[serde(default)]
+    pub share_response: Option<bool>,
     pub default_price: Option<f64>,
     pub date_timezone: Option<String>,
 }
@@ -466,6 +497,10 @@ pub struct TestSourceRequest {
     pub high_path: Option<String>,
     pub low_path: Option<String>,
     pub volume_path: Option<String>,
+    #[serde(default)]
+    pub row_filter_column: Option<String>,
+    #[serde(default)]
+    pub row_filter_value: Option<String>,
     pub default_price: Option<f64>,
     pub date_timezone: Option<String>,
 }

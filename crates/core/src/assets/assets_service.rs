@@ -1841,6 +1841,11 @@ impl AssetServiceTrait for AssetService {
             .map(|(input, resolution)| (input.key.clone(), resolution.asset_id))
             .collect();
         let mut outputs = Vec::with_capacity(inputs.len());
+        // Import checks send one input per activity row, so a security with many
+        // rows repeats the same provider searches. Search each (query, currency)
+        // once per batch; a failed search is remembered as no results.
+        let mut provider_search_cache: HashMap<(String, String), Vec<SymbolSearchResult>> =
+            HashMap::new();
 
         for input in inputs {
             let source_symbol = input.source_symbol.trim().to_string();
@@ -2036,18 +2041,24 @@ impl AssetServiceTrait for AssetService {
                 local_quote_ccy,
                 local_instrument_type.as_ref(),
             ) {
-                provider_result = self
-                    .quote_service
-                    .search_symbol_with_currency(&search_symbol, Some(&terminal_currency))
-                    .await
-                    .ok()
-                    .and_then(|results| {
-                        Self::select_provider_result_for_import(
-                            results,
-                            &search_symbol,
-                            &provider_selection_constraints,
-                        )
-                    });
+                let cache_key = (search_symbol.clone(), terminal_currency.clone());
+                let results = match provider_search_cache.get(&cache_key) {
+                    Some(results) => results.clone(),
+                    None => {
+                        let results = self
+                            .quote_service
+                            .search_symbol_with_currency(&search_symbol, Some(&terminal_currency))
+                            .await
+                            .unwrap_or_default();
+                        provider_search_cache.insert(cache_key, results.clone());
+                        results
+                    }
+                };
+                provider_result = Self::select_provider_result_for_import(
+                    results,
+                    &search_symbol,
+                    &provider_selection_constraints,
+                );
                 if provider_result.is_some() {
                     break;
                 }
@@ -5047,6 +5058,28 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_import_searches_a_repeated_symbol_once_per_batch() {
+        let quote_service = TestQuoteService::default();
+        let search_calls = Arc::clone(&quote_service.search_calls);
+        let service = test_asset_service(Vec::new(), quote_service);
+
+        let outputs = service
+            .resolve_import_asset_inputs(vec![
+                import_input("ABC.ZZ", "USD"),
+                import_input("ABC.ZZ", "USD"),
+                import_input("ABC.ZZ", "USD"),
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(outputs.len(), 3);
+        assert_eq!(search_calls.lock().unwrap().as_slice(), ["ABC.ZZ"]);
+        for output in &outputs {
+            assert_eq!(output.canonical_symbol.as_deref(), Some("ABC.ZZ"));
         }
     }
 

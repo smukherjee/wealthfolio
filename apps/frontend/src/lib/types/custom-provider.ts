@@ -20,6 +20,9 @@ export interface CustomProviderSource {
   highPath?: string;
   lowPath?: string;
   volumePath?: string;
+  rowFilterColumn?: string;
+  rowFilterValue?: string;
+  shareResponse?: boolean;
   defaultPrice?: number;
   dateTimezone?: string;
 }
@@ -73,6 +76,9 @@ export interface NewCustomProviderSource {
   highPath?: string;
   lowPath?: string;
   volumePath?: string;
+  rowFilterColumn?: string;
+  rowFilterValue?: string;
+  shareResponse?: boolean;
   defaultPrice?: number;
   dateTimezone?: string;
 }
@@ -102,6 +108,8 @@ export interface TestSourceRequest {
   highPath?: string;
   lowPath?: string;
   volumePath?: string;
+  rowFilterColumn?: string;
+  rowFilterValue?: string;
   defaultPrice?: number;
   dateTimezone?: string;
 }

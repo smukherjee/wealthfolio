@@ -314,6 +314,9 @@ export function SourceConfigPanel({ form, prefix, runtime, onUrlChange }: Source
   const highPath = form.watch(`${prefix}.highPath`);
   const lowPath = form.watch(`${prefix}.lowPath`);
   const volumePath = form.watch(`${prefix}.volumePath`);
+  const rowFilterColumn = form.watch(`${prefix}.rowFilterColumn`) ?? "";
+  const rowFilterValue = form.watch(`${prefix}.rowFilterValue`) ?? "";
+  const hasRowFilter = !!rowFilterColumn.trim() && !!rowFilterValue.trim();
   const method = form.watch(`${prefix}.method`) ?? "GET";
 
   // POST is only supported for the JSON API source type. Switching to any other
@@ -325,6 +328,12 @@ export function SourceConfigPanel({ form, prefix, runtime, onUrlChange }: Source
       form.setValue(`${prefix}.body`, "");
     }
   }, [format, method, prefix, form]);
+
+  useEffect(() => {
+    if (!hasRowFilter && form.getValues(`${prefix}.shareResponse`)) {
+      form.setValue(`${prefix}.shareResponse`, false);
+    }
+  }, [form, hasRowFilter, prefix]);
 
   const timezones = useMemo(() => {
     const supportedValuesOf = (
@@ -421,6 +430,11 @@ export function SourceConfigPanel({ form, prefix, runtime, onUrlChange }: Source
                         type="button"
                         onClick={() => {
                           field.onChange(opt.value);
+                          if (opt.value !== "csv") {
+                            form.setValue(`${prefix}.rowFilterColumn`, "");
+                            form.setValue(`${prefix}.rowFilterValue`, "");
+                            form.setValue(`${prefix}.shareResponse`, false);
+                          }
                           runtime.resetFetchState();
                         }}
                         className={cn(
@@ -753,6 +767,75 @@ export function SourceConfigPanel({ form, prefix, runtime, onUrlChange }: Source
                 </>
               )}
             </div>
+
+            {format === "csv" && (
+              <div className="space-y-2">
+                <div>
+                  <Label className="text-xs">
+                    {t("settings:market_data_page.row_filter_title")}
+                  </Label>
+                  <p className="text-muted-foreground text-2xs mt-1">
+                    {t("settings:market_data_page.row_filter_hint")}
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <FormField
+                    control={form.control}
+                    name={`${prefix}.rowFilterColumn`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="text-xs">
+                          {t("settings:market_data_page.row_filter_column")}
+                        </FormLabel>
+                        <FormControl>
+                          <Input placeholder="SYMBOL" className="font-mono text-xs" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name={`${prefix}.rowFilterValue`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="text-xs">
+                          {t("settings:market_data_page.row_filter_value")}
+                        </FormLabel>
+                        <FormControl>
+                          <Input placeholder="{SYMBOL}" className="font-mono text-xs" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <FormField
+                  control={form.control}
+                  name={`${prefix}.shareResponse`}
+                  render={({ field }) => (
+                    <FormItem className="flex items-start gap-2 pt-1">
+                      <FormControl>
+                        <Switch
+                          id={`${prefix}-share-response`}
+                          checked={field.value ?? false}
+                          onCheckedChange={field.onChange}
+                          disabled={!hasRowFilter}
+                        />
+                      </FormControl>
+                      <div>
+                        <Label htmlFor={`${prefix}-share-response`} className="text-xs">
+                          {t("settings:market_data_page.share_response_label")}
+                        </Label>
+                        <p className="text-muted-foreground text-2xs mt-1">
+                          {t("settings:market_data_page.share_response_hint")}
+                        </p>
+                      </div>
+                    </FormItem>
+                  )}
+                />
+              </div>
+            )}
 
             <FormField
               control={form.control}

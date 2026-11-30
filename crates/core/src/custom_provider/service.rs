@@ -60,7 +60,7 @@ impl CustomProviderService {
         }
 
         for src in &payload.sources {
-            validate_source_kind_format(&src.kind, &src.format)?;
+            validate_source(src)?;
         }
 
         let normalized = NewCustomProvider {
@@ -85,7 +85,7 @@ impl CustomProviderService {
     ) -> Result<CustomProviderWithSources> {
         if let Some(sources) = &payload.sources {
             for src in sources {
-                validate_source_kind_format(&src.kind, &src.format)?;
+                validate_source(src)?;
             }
         }
 
@@ -120,6 +120,12 @@ impl CustomProviderService {
 
     /// Test a source configuration by fetching and extracting a price.
     pub async fn test_source(&self, payload: TestSourceRequest) -> Result<TestSourceResult> {
+        let row_filter = csv_row_filter_parts(
+            &payload.format,
+            payload.row_filter_column.as_deref(),
+            payload.row_filter_value.as_deref(),
+        )
+        .map_err(|message| ValidationError::InvalidInput(message.to_string()))?;
         let currency = payload.currency.as_deref().unwrap_or("usd");
         let tctx = TemplateContext {
             symbol: &payload.symbol,
@@ -266,6 +272,29 @@ impl CustomProviderService {
             expand_template(p, &tctx).map_err(|error| {
                 crate::Error::Validation(ValidationError::InvalidInput(error.to_string()))
             })
+        };
+        let row_filter = row_filter
+            .map(|(column, value)| {
+                Ok::<_, crate::Error>((expand_path(column)?, expand_path(value)?))
+            })
+            .transpose()?;
+        let body = match row_filter {
+            Some((column, value)) => match filter_csv_body(&body, &column, &value) {
+                Some(filtered) => filtered,
+                None => {
+                    return Ok(TestSourceResult {
+                        success: false,
+                        status_code: Some(status.as_u16()),
+                        error: Some(
+                            "CSV row selection did not match any data rows. Check the match column and value."
+                                .to_string(),
+                        ),
+                        raw_response: None,
+                        ..Default::default()
+                    });
+                }
+            },
+            None => body,
         };
 
         match payload.format.as_str() {
@@ -557,9 +586,11 @@ impl CustomProviderService {
     }
 }
 
-/// Validate that a source's `kind` and `format` are recognized values.
-fn validate_source_kind_format(kind: &str, format: &str) -> crate::errors::Result<()> {
-    if !VALID_SOURCE_KINDS.contains(&kind) {
+/// Validate a source's recognized values and complete CSV row selector.
+fn validate_source(source: &NewCustomProviderSource) -> crate::errors::Result<()> {
+    let kind = &source.kind;
+    let format = &source.format;
+    if !VALID_SOURCE_KINDS.contains(&kind.as_str()) {
         return Err(ValidationError::InvalidInput(format!(
             "Invalid source kind '{}'. Must be one of: {}",
             kind,
@@ -567,12 +598,24 @@ fn validate_source_kind_format(kind: &str, format: &str) -> crate::errors::Resul
         ))
         .into());
     }
-    if !VALID_SOURCE_FORMATS.contains(&format) {
+    if !VALID_SOURCE_FORMATS.contains(&format.as_str()) {
         return Err(ValidationError::InvalidInput(format!(
             "Invalid source format '{}'. Must be one of: {}",
             format,
             VALID_SOURCE_FORMATS.join(", ")
         ))
+        .into());
+    }
+    let row_filter = csv_row_filter_parts(
+        format,
+        source.row_filter_column.as_deref(),
+        source.row_filter_value.as_deref(),
+    )
+    .map_err(|message| ValidationError::InvalidInput(message.to_string()))?;
+    if source.share_response == Some(true) && row_filter.is_none() {
+        return Err(ValidationError::InvalidInput(
+            "Sharing a CSV response requires row selection".to_string(),
+        )
         .into());
     }
     Ok(())
@@ -1292,6 +1335,45 @@ fn try_csv_parse(body: &str, delimiter: u8) -> Option<Vec<Vec<String>>> {
     }
 }
 
+/// Keep CSV rows whose selected column exactly matches the requested identifier.
+/// Header matching is case-insensitive through `resolve_csv_column`; values are
+/// trimmed and compared case-insensitively. No matching data rows is an error.
+pub fn filter_csv_records(
+    records: Vec<Vec<String>>,
+    filter_column: &str,
+    filter_value: &str,
+) -> Option<Vec<Vec<String>>> {
+    let (headers, data_rows) = records.split_first()?;
+    let filter_index = resolve_csv_column(headers, filter_column)?;
+    let expected = filter_value.trim();
+    let mut filtered = Vec::with_capacity(data_rows.len().saturating_add(1));
+    filtered.push(headers.clone());
+    filtered.extend(
+        data_rows
+            .iter()
+            .filter(|row| {
+                row.get(filter_index)
+                    .is_some_and(|value| value.trim().eq_ignore_ascii_case(expected))
+            })
+            .cloned(),
+    );
+    if filtered.len() == 1 {
+        None
+    } else {
+        Some(filtered)
+    }
+}
+
+/// Apply the same row selection to the raw response shown by the source tester.
+fn filter_csv_body(body: &str, filter_column: &str, filter_value: &str) -> Option<String> {
+    let records = filter_csv_records(parse_csv_records(body)?, filter_column, filter_value)?;
+    let mut writer = csv::WriterBuilder::new().from_writer(Vec::new());
+    for record in records {
+        writer.write_record(record).ok()?;
+    }
+    String::from_utf8(writer.into_inner().ok()?).ok()
+}
+
 /// Resolve a column identifier (name or 0-based index) to a column index.
 pub fn resolve_csv_column(headers: &[String], col: &str) -> Option<usize> {
     // Try as index first
@@ -1317,6 +1399,59 @@ pub fn detect_html_locale(body: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn csv_row_filter_limits_preview_to_the_requested_sgb() {
+        let body = concat!(
+            "SYMBOL, SERIES, DATE1, CLOSE_PRICE\n",
+            "360ONE, EQ, 02-Jan-2024, 1240.00\n",
+            "SGBAUG28V, GB, 02-Jan-2024, 6328.36\n",
+        );
+
+        let filtered = filter_csv_body(body, "SYMBOL", "SGBAUG28V").unwrap();
+        assert!(filtered.contains("SGBAUG28V"));
+        assert!(!filtered.contains("360ONE"));
+        assert_eq!(
+            parse_csv_test(&filtered, "CLOSE_PRICE", None),
+            Some(6328.36)
+        );
+        assert_eq!(
+            extract_csv_string(&filtered, "DATE1"),
+            Some("02-Jan-2024".to_string())
+        );
+    }
+
+    #[test]
+    fn csv_row_filter_rejects_partial_configuration_and_missing_rows() {
+        assert!(csv_row_filter_parts("csv", Some("SYMBOL"), None).is_err());
+        assert!(csv_row_filter_parts("csv", None, Some("SGBAUG28V")).is_err());
+        assert_eq!(
+            csv_row_filter_parts("csv", Some(" SYMBOL "), Some(" SGBAUG28V ")),
+            Ok(Some(("SYMBOL", "SGBAUG28V")))
+        );
+        assert!(csv_row_filter_parts("json", Some("ignored"), None).is_ok());
+
+        let records = parse_csv_records("SYMBOL,CLOSE\n360ONE,1240.00\n").unwrap();
+        assert!(filter_csv_records(records.clone(), "SYMBOL", "MISSING").is_none());
+        assert!(filter_csv_records(records, "UNKNOWN", "360ONE").is_none());
+    }
+
+    #[test]
+    fn shared_csv_response_requires_row_selection() {
+        let mut source: NewCustomProviderSource = serde_json::from_value(serde_json::json!({
+            "kind": "latest",
+            "format": "csv",
+            "url": "https://nse.test/daily.csv",
+            "pricePath": "CLOSE_PRICE",
+            "shareResponse": true
+        }))
+        .unwrap();
+        assert!(validate_source(&source).is_err());
+
+        source.row_filter_column = Some("SYMBOL".to_string());
+        source.row_filter_value = Some("{SYMBOL}".to_string());
+        assert!(validate_source(&source).is_ok());
+    }
 
     #[test]
     fn detected_html_selectors_extract_the_detected_element() {
