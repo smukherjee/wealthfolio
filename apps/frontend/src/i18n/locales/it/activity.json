@@ -471,6 +471,8 @@
     "warning_dates_differ_other": "Le date differiscono di {{count}} giorni.",
     "warning_currencies_differ": "Le valute differiscono ({{source}} / {{candidate}}).",
     "warning_prices_differ": "I prezzi differiscono.",
+    "warning_references_differ": "I numeri di riferimento sono diversi.",
+    "same_reference": "Stesso numero di riferimento",
     "warning_amount_mismatch": "L'importo o la quantità non corrispondono esattamente.",
     "warning_stale_link": "Il collegamento di trasferimento obsoleto esistente verrà sostituito.",
     "error_load_suggestions": "Impossibile caricare le corrispondenze suggerite.",
@@ -565,7 +567,18 @@
     "empty_desc": "A nessun trasferimento manca l’altro lato.",
     "section_card_credit": "Rimborsi della carta che potrebbero essere pagamenti",
     "section_card_credit_hint": "Lo stesso importo è uscito da un altro conto. Se ha pagato la carta, collegali; se è un vero rimborso, saltalo.",
-    "card_credit_hint": "Salvato come rimborso sulla carta. Collegandolo diventa il pagamento della carta."
+    "card_credit_hint": "Salvato come rimborso sulla carta. Collegandolo diventa il pagamento della carta.",
+    "cash_pairs_title": "Depositi e prelievi che potrebbero essere trasferimenti",
+    "cash_pairs_desc": "Lo stesso importo è uscito da uno dei tuoi conti ed è arrivato su un altro entro 7 giorni. Seleziona le coppie che sono trasferimenti tra i tuoi conti, poi collegale. Collegandole, entrambi i lati diventano un trasferimento.",
+    "select_pair": "Seleziona questa coppia",
+    "select_shared_leg": "Un'altra coppia condivide un lato con questa. Collega quella giusta da sola.",
+    "select_all_single_one": "Seleziona la {{count}} coppia con una sola corrispondenza",
+    "select_all_single_many": "Seleziona tutte le {{count}} coppie con una sola corrispondenza",
+    "select_all_single_other": "Seleziona tutte le {{count}} coppie con una sola corrispondenza",
+    "clear_selection": "Cancella selezione",
+    "link_selected_one": "Collega {{count}} coppia selezionata",
+    "link_selected_many": "Collega {{count}} coppie selezionate",
+    "link_selected_other": "Collega {{count}} coppie selezionate"
   },
   "form": {
     "section_conversion": "Switch",

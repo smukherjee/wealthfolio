@@ -471,6 +471,8 @@
     "warning_dates_differ_many": "As datas diferem em {{count}} dias.",
     "warning_currencies_differ": "As moedas diferem ({{source}} / {{candidate}}).",
     "warning_prices_differ": "Os preços diferem.",
+    "warning_references_differ": "Os números de referência diferem.",
+    "same_reference": "Mesmo número de referência",
     "warning_amount_mismatch": "O valor ou a quantidade não correspondem exatamente.",
     "warning_stale_link": "O vínculo de transferência desatualizado existente será substituído.",
     "error_load_suggestions": "Não foi possível carregar as correspondências sugeridas.",
@@ -565,7 +567,18 @@
     "empty_desc": "Nenhuma transferência está sem o outro lado.",
     "section_card_credit": "Reembolsos do cartão que podem ser pagamentos",
     "section_card_credit_hint": "O mesmo valor saiu de outra conta. Se pagou o cartão, vincule-os; se for um reembolso de verdade, pule.",
-    "card_credit_hint": "Salvo como reembolso no cartão. Vincular o transforma no pagamento do cartão."
+    "card_credit_hint": "Salvo como reembolso no cartão. Vincular o transforma no pagamento do cartão.",
+    "cash_pairs_title": "Depósitos e levantamentos que podem ser transferências",
+    "cash_pairs_desc": "O mesmo valor saiu de uma das suas contas e chegou a outra em até 7 dias. Marque os pares que são transferências entre as suas contas e depois vincule-os. Vincular transforma os dois lados numa transferência.",
+    "select_pair": "Selecionar este par",
+    "select_shared_leg": "Outro par partilha um lado com este. Vincule o correto separadamente.",
+    "select_all_single_one": "Selecionar o {{count}} par com uma só correspondência",
+    "select_all_single_many": "Selecionar os {{count}} pares com uma só correspondência",
+    "select_all_single_other": "Selecionar os {{count}} pares com uma só correspondência",
+    "clear_selection": "Limpar seleção",
+    "link_selected_one": "Vincular {{count}} par selecionado",
+    "link_selected_many": "Vincular {{count}} pares selecionados",
+    "link_selected_other": "Vincular {{count}} pares selecionados"
   },
   "form": {
     "section_conversion": "Conversão de fundos",

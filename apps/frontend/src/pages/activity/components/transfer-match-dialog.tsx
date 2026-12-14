@@ -63,6 +63,7 @@ import {
   candidateWarnings,
   isSameAccountCashFxConversion,
   nonCashTransferAssetKey,
+  sharesReference,
 } from "./transfer-link-utils";
 
 export type TransferDialogActivity = Activity | ActivityDetails;
@@ -71,12 +72,14 @@ interface SelectedCandidate {
   activity: TransferDialogActivity;
   /** What differs from the activity being linked, translated. */
   warnings: string[];
+  /** Both notes carry the same bank reference number. */
+  sameReference?: boolean;
   /** The details rows those warnings are about. */
   differs: DetailField[];
 }
 
 /** A row of the details table that a warning can point at. */
-type DetailField = "date" | "amount" | "currency" | "quantity" | "price";
+type DetailField = "date" | "amount" | "currency" | "quantity" | "price" | "notes";
 
 /** The rows the core's warnings point at, so the table flags what the list warns about. */
 function candidateDiffers(candidate: TransferMatchCandidate): DetailField[] {
@@ -90,6 +93,8 @@ function candidateDiffers(candidate: TransferMatchCandidate): DetailField[] {
         return ["price"];
       case "another_match":
         return [];
+      case "references_differ":
+        return ["notes"];
     }
   });
 }
@@ -581,6 +586,7 @@ function PairDetails({
     {
       label: t("activity:detail.notes"),
       value: (leg) => getActivityNotes(leg)?.trim() || null,
+      field: "notes",
     },
   ];
   const rows = fields
@@ -734,6 +740,12 @@ function CandidateButton({
           {dateFormatting.formatDateTime(normalized.date)}
           {note ? ` · ${note}` : ""}
         </span>
+        {candidate.sameReference ? (
+          <span className="text-success flex items-center gap-1.5 text-xs">
+            <Icons.Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+            {t("activity:transfer_match.same_reference")}
+          </span>
+        ) : null}
         {candidate.warnings.map((warning) => (
           <CandidateWarning key={warning} text={warning} />
         ))}
@@ -835,6 +847,7 @@ function ConvertToTransferDialog({
         const loaded = result.map((candidate) => ({
           activity: candidate.activity,
           warnings: candidateWarnings(t, candidate),
+          sameReference: sharesReference(candidate),
           differs: candidateDiffers(candidate),
         }));
         setCandidates(loaded);
@@ -1691,6 +1704,7 @@ function TransferLinkDialog({
       suggestions.map((candidate) => ({
         activity: withSourceSymbol(candidate.activity, sourceActivity),
         warnings: candidateWarnings(t, candidate),
+        sameReference: sharesReference(candidate),
         differs: candidateDiffers(candidate),
       })),
     [suggestions, sourceActivity, t],

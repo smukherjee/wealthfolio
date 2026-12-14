@@ -72,6 +72,40 @@ pub struct TemplateContext<'a> {
     pub mic: Option<&'a str>,
     pub from: Option<&'a str>,
     pub to: Option<&'a str>,
+    /// The day `{TODAY}` stands for, as `YYYY-MM-DD`; the current UTC date
+    /// when absent. Set while stepping back to an earlier day's file.
+    pub today: Option<&'a str>,
+}
+
+/// Most days a latest request whose template names `{TODAY}` steps back
+/// when the day's file is not found (HTTP 404), as a daily file such as
+/// NSE's bhavcopy is not there until the evening, on weekends or holidays.
+pub const TODAY_FALLBACK_DAYS: i64 = 5;
+
+/// Whether a template names the current day, so a missing file can be
+/// looked for on earlier days.
+pub fn uses_today_placeholder(template: &str) -> bool {
+    template.contains("{TODAY}") || template.contains("{TODAY:")
+}
+
+/// The days a latest request for `template` (and its POST body) tries, as
+/// `YYYY-MM-DD`, newest first: today and up to `TODAY_FALLBACK_DAYS` before
+/// it when the template names `{TODAY}`, else only the current day as
+/// `None`, which expands as before.
+pub fn latest_request_days(template: &str, body: Option<&str>) -> Vec<Option<String>> {
+    if !uses_today_placeholder(template) && !body.is_some_and(uses_today_placeholder) {
+        return vec![None];
+    }
+    let today = chrono::Utc::now().date_naive();
+    (0..=TODAY_FALLBACK_DAYS)
+        .map(|offset| {
+            Some(
+                (today - chrono::Duration::days(offset))
+                    .format("%Y-%m-%d")
+                    .to_string(),
+            )
+        })
+        .collect()
 }
 
 /// Return the configured CSV row selector, rejecting a partial configuration.
@@ -148,7 +182,10 @@ pub fn expand_template(
         }
     }
 
-    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let today = ctx
+        .today
+        .map(str::to_string)
+        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
     let mut out = template
         .replace("{SYMBOL}", ctx.symbol)
         .replace("{currency}", &ctx.currency.to_lowercase())
@@ -577,6 +614,7 @@ mod tests {
             mic: None,
             from,
             to,
+            today: None,
         }
     }
 
@@ -657,6 +695,47 @@ mod tests {
     }
 
     #[test]
+    fn expands_today_for_an_earlier_day() {
+        let context = TemplateContext {
+            today: Some("2026-11-30"),
+            ..ctx(None, None)
+        };
+        let out = expand_template(
+            "https://x.test/sec_bhavdata_full_{TODAY:%d%m%Y}.csv?d={TODAY}&f={FROM}",
+            &context,
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            "https://x.test/sec_bhavdata_full_30112026.csv?d=2026-11-30&f=2026-11-30"
+        );
+    }
+
+    #[test]
+    fn latest_request_days_step_back_only_for_today_templates() {
+        assert_eq!(
+            latest_request_days("https://x.test/{SYMBOL}", None),
+            vec![None]
+        );
+        let days = latest_request_days("https://x.test/{TODAY:%d%m%Y}.csv", None);
+        assert_eq!(days.len(), 1 + TODAY_FALLBACK_DAYS as usize);
+        let today = chrono::Utc::now().date_naive();
+        assert_eq!(days[0], Some(today.format("%Y-%m-%d").to_string()));
+        assert_eq!(
+            days[5],
+            Some(
+                (today - chrono::Duration::days(5))
+                    .format("%Y-%m-%d")
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            latest_request_days("https://x.test/q", Some("{\"d\":\"{TODAY}\"}")).len(),
+            6
+        );
+    }
+
+    #[test]
     fn expands_post_body_json() {
         // POST bodies go through the same expander as URLs.
         let c = ctx(Some("2024-01-01"), Some("2024-06-30"));
@@ -715,6 +794,7 @@ mod tests {
             mic: Some("XNAS"),
             from: Some("2024-01-01"),
             to: Some("2024-06-30"),
+            today: None,
         };
         let prepared = prepare_custom_provider_request(
             &HttpMethod::Post,

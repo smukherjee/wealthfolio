@@ -1010,6 +1010,9 @@ pub enum TransferMatchReason {
     SameTime,
     SameAccount,
     CashFxConversion,
+    /// Both notes carry the same bank reference number, such as a UPI or
+    /// IMPS RRN or a NEFT or RTGS UTR, possibly one cut short.
+    SameReference,
 }
 
 impl TransferMatchReason {
@@ -1023,6 +1026,7 @@ impl TransferMatchReason {
             Self::SameTime => "Same time",
             Self::SameAccount => "Same account",
             Self::CashFxConversion => "Cash FX conversion",
+            Self::SameReference => "Same reference number",
         }
     }
 }
@@ -1041,6 +1045,9 @@ pub enum TransferMatchWarning {
     PricesDiffer,
     /// Another transfer matches either side as well as this one.
     AnotherMatch,
+    /// Both notes carry bank reference numbers, and none is the same. Only
+    /// raised when a side is a deposit or withdrawal.
+    ReferencesDiffer,
 }
 
 impl TransferMatchWarning {
@@ -1052,6 +1059,7 @@ impl TransferMatchWarning {
             }
             Self::PricesDiffer => "Prices differ by more than 1%.".to_string(),
             Self::AnotherMatch => "Another transfer matches as well.".to_string(),
+            Self::ReferencesDiffer => "Reference numbers differ.".to_string(),
         }
     }
 }
@@ -1132,6 +1140,17 @@ pub struct TransferMatchReview {
     /// saves the card's side of a payment; linking converts it into the
     /// card's payment.
     pub needs_review: Vec<UnlinkedTransfer>,
+    /// Withdrawals whose amount arrived in another of the user's accounts as
+    /// a deposit, as a bank statement import saves both sides of a transfer,
+    /// each with its deposits best first. Never certain: a payment and a
+    /// receipt can match by chance. Linking converts both into a transfer.
+    /// Credit cards are left out, as their charges are saved as withdrawals,
+    /// and so is any leg already offered in `needs_review`. When the notes of
+    /// both sides share a bank reference number, the withdrawal is offered
+    /// only those deposits, and they are offered to no other withdrawal;
+    /// otherwise a deposit whose reference numbers differ is left out.
+    #[serde(default)]
+    pub cash_flow_pairs: Vec<UnlinkedTransfer>,
 }
 
 /// One pair to link; the two sides may come in either order.

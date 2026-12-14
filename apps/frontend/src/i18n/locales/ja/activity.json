@@ -465,6 +465,8 @@
     "warning_dates_differ_other": "日付が{{count}}日ずれています。",
     "warning_currencies_differ": "通貨が異なります({{source}} / {{candidate}})。",
     "warning_prices_differ": "価格が異なります。",
+    "warning_references_differ": "参照番号が異なります。",
+    "same_reference": "同じ参照番号",
     "warning_amount_mismatch": "金額または数量が完全には一致しません。",
     "warning_stale_link": "既存の古い振替リンクは置き換えられます。",
     "error_load_suggestions": "マッチ候補を読み込めませんでした。",
@@ -546,7 +548,16 @@
     "empty_desc": "相手側が欠けている振替はありません。",
     "section_card_credit": "支払いの可能性があるカードの返金",
     "section_card_credit_hint": "同じ金額が別の口座から出ています。カードの支払いならリンクし、本当の返金ならスキップしてください。",
-    "card_credit_hint": "カードの返金として保存されています。リンクするとカードへの支払いになります。"
+    "card_credit_hint": "カードの返金として保存されています。リンクするとカードへの支払いになります。",
+    "cash_pairs_title": "振替の可能性がある入金と出金",
+    "cash_pairs_desc": "同じ金額が口座から出金され、7日以内に別の口座に入金されています。口座間の振替であるペアにチェックを入れてリンクしてください。リンクすると両方が振替になります。",
+    "select_pair": "このペアを選択",
+    "select_shared_leg": "別のペアがこのペアと片側を共有しています。正しいほうを個別にリンクしてください。",
+    "select_all_single_one": "一致が1件の{{count}}ペアを選択",
+    "select_all_single_other": "一致が1件の{{count}}ペアをすべて選択",
+    "clear_selection": "選択を解除",
+    "link_selected_one": "選択した{{count}}ペアをリンク",
+    "link_selected_other": "選択した{{count}}ペアをリンク"
   },
   "form": {
     "section_conversion": "スイッチング",

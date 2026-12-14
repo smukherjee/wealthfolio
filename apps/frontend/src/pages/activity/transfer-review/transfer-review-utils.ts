@@ -38,6 +38,7 @@ export function withAssetSymbols(
     ...review,
     certain: review.certain.map(withNames),
     needsReview: review.needsReview.map(withNames),
+    cashFlowPairs: review.cashFlowPairs.map(withNames),
   };
 }
 
@@ -254,6 +255,14 @@ function pairTime(row: UnlinkedTransfer): number {
   const counterpart = row.candidates[0]?.activity;
   const [from] = counterpart ? pairInFlowOrder(row.activity, counterpart) : [row.activity];
   return new Date(from.activityDate).getTime();
+}
+
+/**
+ * Whether a pair can be linked along with others: it shares no leg with
+ * another pair, so linking it cannot take a leg another selected pair needs.
+ */
+export function isSelectable(pair: ReviewPair): boolean {
+  return !!pair.candidate && pair.rivals.length === 0;
 }
 
 export function chunk<T>(items: T[], size: number): T[][] {

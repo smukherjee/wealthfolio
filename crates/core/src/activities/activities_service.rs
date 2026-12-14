@@ -329,6 +329,11 @@ impl<'a> TransferCandidatePool<'a> {
         Self { by_day }
     }
 
+    /// Every activity in the pool, oldest first.
+    fn all(&self) -> impl Iterator<Item = &'a Activity> + '_ {
+        self.by_day.iter().map(|(_, activity)| *activity)
+    }
+
     /// Activities at most `window_days` calendar days before or after `day`.
     fn within_days(
         &self,
@@ -2328,6 +2333,54 @@ impl ActivityService {
             .abs()
     }
 
+    /// Shortest bank reference read from notes, and shortest shared start
+    /// two references match on.
+    const MIN_REFERENCE_LEN: usize = 12;
+
+    /// Bank reference numbers in an activity's notes, upper-cased: words of
+    /// letters and digits at least 12 long with 8 or more digits, as a UPI or
+    /// IMPS RRN (`667412214431`) or a NEFT or RTGS UTR (`HS92401830243261`),
+    /// and the runs of 12 or more digits within them. A 10-digit phone number
+    /// in a UPI handle is too short to be taken for one.
+    fn transfer_references(activity: &Activity) -> Vec<String> {
+        const MIN_DIGITS: usize = 8;
+        let mut references: Vec<String> = Vec::new();
+        for word in activity
+            .notes
+            .as_deref()
+            .unwrap_or_default()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+        {
+            let digits = word.chars().filter(char::is_ascii_digit).count();
+            if word.len() < Self::MIN_REFERENCE_LEN || digits < MIN_DIGITS {
+                continue;
+            }
+            references.push(word.to_ascii_uppercase());
+            references.extend(
+                word.split(|c: char| !c.is_ascii_digit())
+                    .filter(|run| run.len() >= Self::MIN_REFERENCE_LEN && run.len() < word.len())
+                    .map(str::to_string),
+            );
+        }
+        references
+    }
+
+    /// Whether two activities' references share one. A bank may print a UTR
+    /// cut short (HDFC shows `HS9240183024` for `HS92401830243261`), so one
+    /// that starts another, 12 or more characters long, matches it.
+    fn references_match(left: &[String], right: &[String]) -> bool {
+        left.iter().any(|left| {
+            right.iter().any(|right| {
+                let (short, long) = if left.len() <= right.len() {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
+                short.len() >= Self::MIN_REFERENCE_LEN && long.starts_with(short.as_str())
+            })
+        })
+    }
+
     /// Score and starting confidence by day gap. Only `rate_transfer_candidates`
     /// raises a candidate to "high", once the match is certain.
     fn transfer_candidate_score(day_diff: i64) -> (i32, String) {
@@ -2390,6 +2443,23 @@ impl ActivityService {
                     .and_then(|rival| Self::certain_match_timing(candidate, &rival))
                     .is_some_and(|timing| timing >= level)
         })
+    }
+
+    /// Sorts a shared bank reference first and differing ones last.
+    fn reference_rank(candidate: &TransferMatchCandidate) -> u8 {
+        if candidate
+            .reason_codes
+            .contains(&TransferMatchReason::SameReference)
+        {
+            0
+        } else if candidate
+            .warning_codes
+            .contains(&TransferMatchWarning::ReferencesDiffer)
+        {
+            2
+        } else {
+            1
+        }
     }
 
     /// Raises a candidate to "high" when the match is certain: one-to-one in
@@ -2473,6 +2543,7 @@ impl ActivityService {
         candidates.sort_by(|left, right| {
             (right.confidence == "high")
                 .cmp(&(left.confidence == "high"))
+                .then_with(|| Self::reference_rank(left).cmp(&Self::reference_rank(right)))
                 .then_with(|| right.score.cmp(&left.score))
                 .then_with(|| time_gap(left).cmp(&time_gap(right)))
                 .then_with(|| {
@@ -2738,6 +2809,97 @@ impl ActivityService {
                 candidates,
             });
         }
+        // Both sides of a transfer saved as a withdrawal and a deposit, as a
+        // bank statement import saves them. Never certain, since a payment and
+        // a receipt can match by chance. A leg offered above is left out, so
+        // no leg shows twice.
+        let offered: HashSet<&str> = review
+            .needs_review
+            .iter()
+            .flat_map(|row| {
+                std::iter::once(row.activity.id.as_str()).chain(
+                    row.candidates
+                        .iter()
+                        .map(|candidate| candidate.activity.id.as_str()),
+                )
+            })
+            .collect();
+        let is_open_cash_flow = |activity: &Activity| {
+            !card_account_ids.contains(&activity.account_id)
+                && !offered.contains(activity.id.as_str())
+        };
+        let mut withdrawals: Vec<&Activity> = pool
+            .all()
+            .filter(|activity| {
+                activity.effective_type() == ACTIVITY_TYPE_WITHDRAWAL
+                    && scan.active_account_ids.contains(&activity.account_id)
+                    && is_open_cash_flow(activity)
+            })
+            .collect();
+        withdrawals.sort_by(|left, right| {
+            right
+                .activity_date
+                .cmp(&left.activity_date)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        // A shared bank reference settles the pair: the withdrawal is offered
+        // only the deposits that share it, and those deposits no other
+        // withdrawal. Without one, a deposit whose references differ is not
+        // offered.
+        let shares_reference = |candidate: &TransferMatchCandidate| {
+            candidate
+                .reason_codes
+                .contains(&TransferMatchReason::SameReference)
+        };
+        let matches: Vec<(&Activity, Vec<TransferMatchCandidate>)> = withdrawals
+            .into_iter()
+            .map(|source| {
+                let candidates: Vec<TransferMatchCandidate> = Self::transfer_match_candidates(
+                    source,
+                    &[ACTIVITY_TYPE_DEPOSIT],
+                    &pool,
+                    WINDOW_DAYS,
+                    usize::MAX,
+                )
+                .into_iter()
+                .filter(|candidate| is_open_cash_flow(&candidate.activity))
+                .collect();
+                (source, candidates)
+            })
+            .collect();
+        let reserved: HashSet<&str> = matches
+            .iter()
+            .flat_map(|(_, candidates)| candidates.iter().filter(|c| shares_reference(c)))
+            .map(|candidate| candidate.activity.id.as_str())
+            .collect();
+        let mut cash_flow_pairs = Vec::new();
+        for (source, candidates) in &matches {
+            let by_reference = candidates.iter().any(shares_reference);
+            let candidates: Vec<TransferMatchCandidate> = candidates
+                .iter()
+                .filter(|candidate| {
+                    if by_reference {
+                        shares_reference(candidate)
+                    } else {
+                        !reserved.contains(candidate.activity.id.as_str())
+                            && !candidate
+                                .warning_codes
+                                .contains(&TransferMatchWarning::ReferencesDiffer)
+                    }
+                })
+                .take(CANDIDATES_SHOWN)
+                .cloned()
+                .collect();
+            if candidates.is_empty() {
+                continue;
+            }
+            cash_flow_pairs.push(UnlinkedTransfer {
+                activity: (*source).clone(),
+                link_state: TransferLinkState::NeedsCounterpart,
+                candidates,
+            });
+        }
+        review.cash_flow_pairs = cash_flow_pairs;
         Ok(review)
     }
 
@@ -2816,6 +2978,23 @@ impl ActivityService {
             reasons.push(TransferMatchReason::SameAmount);
             reasons.push(TransferMatchReason::SameCurrency);
             date_signal(&mut reasons, &mut warnings);
+            let source_refs = Self::transfer_references(source);
+            let candidate_refs = Self::transfer_references(candidate);
+            let is_transfer = |activity: &Activity| {
+                matches!(
+                    activity.effective_type(),
+                    ACTIVITY_TYPE_TRANSFER_IN | ACTIVITY_TYPE_TRANSFER_OUT
+                )
+            };
+            if Self::references_match(&source_refs, &candidate_refs) {
+                reasons.push(TransferMatchReason::SameReference);
+            } else if !source_refs.is_empty()
+                && !candidate_refs.is_empty()
+                // Two transfers keep their certain-pair test as it was.
+                && !(is_transfer(source) && is_transfer(candidate))
+            {
+                warnings.push(TransferMatchWarning::ReferencesDiffer);
+            }
             "cash"
         };
 

@@ -467,6 +467,8 @@
     "warning_dates_differ_other": "Dates differ by {{count}} days.",
     "warning_currencies_differ": "Currencies differ ({{source}} / {{candidate}}).",
     "warning_prices_differ": "Prices differ.",
+    "warning_references_differ": "Reference numbers differ.",
+    "same_reference": "Same reference number",
     "warning_amount_mismatch": "Amount or quantity does not exactly match.",
     "warning_stale_link": "Existing stale transfer link will be replaced.",
     "error_load_suggestions": "Could not load suggested matches.",
@@ -549,7 +551,16 @@
     "empty_desc": "No transfer is missing its other side.",
     "section_card_credit": "Card refunds that may be payments",
     "section_card_credit_hint": "The same amount left another account. If it paid the card, link them; if it's a real refund, skip it.",
-    "card_credit_hint": "Saved as a refund on the card. Linking makes it the card's payment."
+    "card_credit_hint": "Saved as a refund on the card. Linking makes it the card's payment.",
+    "cash_pairs_title": "Deposits and withdrawals that may be transfers",
+    "cash_pairs_desc": "The same amount left one of your accounts and arrived in another within 7 days. Tick the pairs that are transfers between your accounts, then link them. Linking turns both sides into a transfer.",
+    "select_pair": "Select this pair",
+    "select_shared_leg": "Another pair shares a side with this one. Link the right one on its own.",
+    "select_all_single_one": "Select the {{count}} pair with one match",
+    "select_all_single_other": "Select all {{count}} pairs with one match",
+    "clear_selection": "Clear selection",
+    "link_selected_one": "Link {{count}} selected pair",
+    "link_selected_other": "Link {{count}} selected pairs"
   },
   "form": {
     "section_conversion": "Fund conversion",

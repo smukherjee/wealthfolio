@@ -364,6 +364,8 @@
     "warning_dates_differ_other": "Die Daten unterscheiden sich um {{count}} Tage.",
     "warning_currencies_differ": "Die Währungen unterscheiden sich ({{source}} / {{candidate}}).",
     "warning_prices_differ": "Die Preise unterscheiden sich.",
+    "warning_references_differ": "Referenznummern unterscheiden sich.",
+    "same_reference": "Gleiche Referenznummer",
     "warning_amount_mismatch": "Betrag oder Menge stimmt nicht genau überein.",
     "warning_stale_link": "Die vorhandene veraltete Übertragungsverknüpfung wird ersetzt.",
     "error_load_suggestions": "Vorgeschlagene Übereinstimmungen konnten nicht geladen werden.",
@@ -446,7 +448,16 @@
     "empty_desc": "Keiner Übertragung fehlt ihre Gegenseite.",
     "section_card_credit": "Kartenerstattungen, die Zahlungen sein könnten",
     "section_card_credit_hint": "Derselbe Betrag ging von einem anderen Konto ab. Wenn damit die Karte bezahlt wurde, verknüpfen Sie beide; bei einer echten Erstattung überspringen Sie sie.",
-    "card_credit_hint": "Als Erstattung auf der Karte gespeichert. Durch Verknüpfen wird es zur Zahlung auf die Karte."
+    "card_credit_hint": "Als Erstattung auf der Karte gespeichert. Durch Verknüpfen wird es zur Zahlung auf die Karte.",
+    "cash_pairs_title": "Einzahlungen und Auszahlungen, die Überträge sein könnten",
+    "cash_pairs_desc": "Derselbe Betrag hat eines Ihrer Konten verlassen und ist innerhalb von 7 Tagen auf einem anderen eingegangen. Markieren Sie die Paare, die Überträge zwischen Ihren Konten sind, und verknüpfen Sie sie. Durch Verknüpfen werden beide Seiten zu einem Übertrag.",
+    "select_pair": "Dieses Paar auswählen",
+    "select_shared_leg": "Ein anderes Paar teilt eine Seite mit diesem. Verknüpfen Sie das richtige einzeln.",
+    "select_all_single_one": "Das {{count}} Paar mit einem Treffer auswählen",
+    "select_all_single_other": "Alle {{count}} Paare mit einem Treffer auswählen",
+    "clear_selection": "Auswahl aufheben",
+    "link_selected_one": "{{count}} ausgewähltes Paar verknüpfen",
+    "link_selected_other": "{{count}} ausgewählte Paare verknüpfen"
   },
   "form": {
     "section_conversion": "Fondsumtausch",

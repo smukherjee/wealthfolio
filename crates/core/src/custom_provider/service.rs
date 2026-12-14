@@ -127,14 +127,6 @@ impl CustomProviderService {
         )
         .map_err(|message| ValidationError::InvalidInput(message.to_string()))?;
         let currency = payload.currency.as_deref().unwrap_or("usd");
-        let tctx = TemplateContext {
-            symbol: &payload.symbol,
-            currency,
-            isin: payload.isin.as_deref(),
-            mic: payload.mic.as_deref(),
-            from: payload.from.as_deref(),
-            to: payload.to.as_deref(),
-        };
 
         let client = wealthfolio_http::client_builder()
             .timeout(std::time::Duration::from_secs(15))
@@ -143,52 +135,91 @@ impl CustomProviderService {
             .build()
             .map_err(|e| crate::Error::Unexpected(format!("HTTP client error: {}", e)))?;
 
-        let request = prepare_custom_provider_request(
-            &payload.method,
-            &payload.format,
-            &payload.url,
-            payload.headers.as_deref(),
-            payload.body.as_deref(),
-            &tctx,
-            |value| {
-                if let Some(key) = value.strip_prefix("__SECRET__") {
-                    self.secret_store
-                        .get_secret(key)
-                        .ok()
-                        .flatten()
-                        .ok_or_else(|| {
-                            crate::Error::Unexpected(format!("Secret '{}' not found", key))
-                        })
-                } else {
-                    Ok(value.to_string())
+        // As a sync does, a latest request whose template names `{TODAY}`
+        // steps back a day at a time while the day's file is not found.
+        let days = if payload.from.is_none() && payload.to.is_none() {
+            latest_request_days(&payload.url, payload.body.as_deref())
+        } else {
+            vec![None]
+        };
+        let mut found = None;
+        for (index, day) in days.iter().enumerate() {
+            let tctx = TemplateContext {
+                symbol: &payload.symbol,
+                currency,
+                isin: payload.isin.as_deref(),
+                mic: payload.mic.as_deref(),
+                from: payload.from.as_deref(),
+                to: payload.to.as_deref(),
+                today: day.as_deref(),
+            };
+            let request = prepare_custom_provider_request(
+                &payload.method,
+                &payload.format,
+                &payload.url,
+                payload.headers.as_deref(),
+                payload.body.as_deref(),
+                &tctx,
+                |value| {
+                    if let Some(key) = value.strip_prefix("__SECRET__") {
+                        self.secret_store
+                            .get_secret(key)
+                            .ok()
+                            .flatten()
+                            .ok_or_else(|| {
+                                crate::Error::Unexpected(format!("Secret '{}' not found", key))
+                            })
+                    } else {
+                        Ok(value.to_string())
+                    }
+                },
+            )
+            .map_err(|error| match error {
+                PrepareRequestError::Template(error) => {
+                    crate::Error::Validation(ValidationError::InvalidInput(error.to_string()))
                 }
-            },
-        )
-        .map_err(|error| match error {
-            PrepareRequestError::Template(error) => {
-                crate::Error::Validation(ValidationError::InvalidInput(error.to_string()))
-            }
-            PrepareRequestError::Header(error) => error,
-        })?;
+                PrepareRequestError::Header(error) => error,
+            })?;
 
-        validate_url(&request.url).map_err(|e| crate::Error::Unexpected(e.to_string()))?;
+            validate_url(&request.url).map_err(|e| crate::Error::Unexpected(e.to_string()))?;
 
-        let response = match request.request_builder(&client).send().await {
-            Ok(resp) => resp,
-            Err(_) => {
-                return Ok(TestSourceResult {
-                    success: false,
-                    price: None,
-                    currency: None,
-                    date: None,
-                    error: Some(crate::errors::PublicError::provider_unavailable().message),
-                    error_code: Some(crate::errors::PublicError::provider_unavailable().error_code),
-                    raw_response: None,
-                    detected_elements: None,
-                    detected_tables: None,
-                    ..Default::default()
-                });
+            let response = match request.request_builder(&client).send().await {
+                Ok(resp) => resp,
+                Err(_) => {
+                    return Ok(TestSourceResult {
+                        success: false,
+                        price: None,
+                        currency: None,
+                        date: None,
+                        error: Some(crate::errors::PublicError::provider_unavailable().message),
+                        error_code: Some(
+                            crate::errors::PublicError::provider_unavailable().error_code,
+                        ),
+                        raw_response: None,
+                        detected_elements: None,
+                        detected_tables: None,
+                        ..Default::default()
+                    });
+                }
+            };
+            let last = index + 1 == days.len();
+            if response.status() == reqwest::StatusCode::NOT_FOUND && !last {
+                continue;
             }
+            found = Some((response, day.clone()));
+            break;
+        }
+        let Some((response, day)) = found else {
+            return Err(crate::Error::Unexpected("No request was sent".to_string()));
+        };
+        let tctx = TemplateContext {
+            symbol: &payload.symbol,
+            currency,
+            isin: payload.isin.as_deref(),
+            mic: payload.mic.as_deref(),
+            from: payload.from.as_deref(),
+            to: payload.to.as_deref(),
+            today: day.as_deref(),
         };
 
         let status = response.status();

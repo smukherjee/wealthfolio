@@ -471,6 +471,8 @@
     "warning_dates_differ_many": "Las fechas difieren en {{count}} días.",
     "warning_currencies_differ": "Las monedas difieren ({{source}} / {{candidate}}).",
     "warning_prices_differ": "Los precios difieren.",
+    "warning_references_differ": "Los números de referencia no coinciden.",
+    "same_reference": "Mismo número de referencia",
     "warning_amount_mismatch": "El importe o la cantidad no coinciden exactamente.",
     "warning_stale_link": "Se reemplazará el vínculo de transferencia obsoleto existente.",
     "error_load_suggestions": "No se pudieron cargar las coincidencias sugeridas.",
@@ -565,7 +567,18 @@
     "empty_desc": "A ninguna transferencia le falta su otro lado.",
     "section_card_credit": "Reembolsos de tarjeta que podrían ser pagos",
     "section_card_credit_hint": "El mismo importe salió de otra cuenta. Si pagó la tarjeta, vincúlalos; si es un reembolso real, omítelo.",
-    "card_credit_hint": "Guardado como reembolso en la tarjeta. Al vincularlo pasa a ser el pago de la tarjeta."
+    "card_credit_hint": "Guardado como reembolso en la tarjeta. Al vincularlo pasa a ser el pago de la tarjeta.",
+    "cash_pairs_title": "Depósitos y retiros que pueden ser transferencias",
+    "cash_pairs_desc": "El mismo importe salió de una de tus cuentas y llegó a otra en un plazo de 7 días. Marca los pares que son transferencias entre tus cuentas y vincúlalos. Al vincularlos, ambos lados pasan a ser una transferencia.",
+    "select_pair": "Seleccionar este par",
+    "select_shared_leg": "Otro par comparte un lado con este. Vincula el correcto por separado.",
+    "select_all_single_one": "Seleccionar el {{count}} par con una sola coincidencia",
+    "select_all_single_many": "Seleccionar los {{count}} pares con una sola coincidencia",
+    "select_all_single_other": "Seleccionar los {{count}} pares con una sola coincidencia",
+    "clear_selection": "Borrar selección",
+    "link_selected_one": "Vincular {{count}} par seleccionado",
+    "link_selected_many": "Vincular {{count}} pares seleccionados",
+    "link_selected_other": "Vincular {{count}} pares seleccionados"
   },
   "form": {
     "section_conversion": "Traspaso",

@@ -691,6 +691,16 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           },
         ],
       },
+      {
+        items: [
+          {
+            icon: Icons.ArrowLeftRight,
+            label: t("activity:transfer_review.title"),
+            testId: "spending-match-transfers-action",
+            onClick: () => navigate("/activities/transfers"),
+          },
+        ],
+      },
     ],
     [navigate, t],
   );

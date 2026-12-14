@@ -465,6 +465,8 @@
     "warning_dates_differ_other": "날짜가 {{count}}일 차이 납니다.",
     "warning_currencies_differ": "통화가 다릅니다 ({{source}} / {{candidate}}).",
     "warning_prices_differ": "가격이 다릅니다.",
+    "warning_references_differ": "참조 번호가 다릅니다.",
+    "same_reference": "같은 참조 번호",
     "warning_amount_mismatch": "금액 또는 수량이 정확히 일치하지 않습니다.",
     "warning_stale_link": "기존의 오래된 이체 연결이 교체됩니다.",
     "error_load_suggestions": "제안된 일치 항목을 불러올 수 없습니다.",
@@ -546,7 +548,16 @@
     "empty_desc": "상대편이 없는 이체가 없습니다.",
     "section_card_credit": "결제일 수 있는 카드 환불",
     "section_card_credit_hint": "같은 금액이 다른 계좌에서 나갔습니다. 카드 대금 결제라면 연결하고, 실제 환불이라면 건너뛰세요.",
-    "card_credit_hint": "카드 환불로 저장되어 있습니다. 연결하면 카드 대금 결제가 됩니다."
+    "card_credit_hint": "카드 환불로 저장되어 있습니다. 연결하면 카드 대금 결제가 됩니다.",
+    "cash_pairs_title": "이체일 수 있는 입금 및 출금",
+    "cash_pairs_desc": "같은 금액이 한 계좌에서 출금되어 7일 이내에 다른 계좌로 입금되었습니다. 계좌 간 이체인 쌍을 선택한 뒤 연결하세요. 연결하면 양쪽 모두 이체가 됩니다.",
+    "select_pair": "이 쌍 선택",
+    "select_shared_leg": "다른 쌍이 이 쌍과 한쪽을 공유합니다. 올바른 쌍을 따로 연결하세요.",
+    "select_all_single_one": "일치 항목이 하나인 {{count}}개 쌍 선택",
+    "select_all_single_other": "일치 항목이 하나인 {{count}}개 쌍 모두 선택",
+    "clear_selection": "선택 해제",
+    "link_selected_one": "선택한 {{count}}개 쌍 연결",
+    "link_selected_other": "선택한 {{count}}개 쌍 연결"
   },
   "form": {
     "section_conversion": "펀드 전환",

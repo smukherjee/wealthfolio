@@ -15414,6 +15414,442 @@ pub(crate) mod tests {
         );
     }
 
+    /// Each cash-flow pair row, with its candidates' ids.
+    fn cash_flow_rows(review: &TransferMatchReview) -> Vec<(&str, Vec<&str>)> {
+        review
+            .cash_flow_pairs
+            .iter()
+            .map(|row| {
+                (
+                    row.activity.id.as_str(),
+                    row.candidates
+                        .iter()
+                        .map(|candidate| candidate.activity.id.as_str())
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// A bank statement import saves both sides of a transfer between the
+    /// user's accounts as a withdrawal and a deposit. The review offers them
+    /// as possible pairs, newest first, never as certain.
+    #[tokio::test]
+    async fn review_offers_a_withdrawal_and_deposit_between_accounts() {
+        let mut card = create_test_account("card", "USD");
+        card.account_type = crate::accounts::account_types::CREDIT_CARD.to_string();
+        let (service, _) = convert_test_service_with_accounts(
+            vec![
+                review_leg(
+                    "wd-1",
+                    "acc-a",
+                    "WITHDRAWAL",
+                    "2024-06-01T10:00:00Z",
+                    dec!(500),
+                ),
+                review_leg(
+                    "dep-1",
+                    "acc-b",
+                    "DEPOSIT",
+                    "2024-06-01T11:00:00Z",
+                    dec!(500),
+                ),
+                // Arrived two days later, in two accounts: both are offered.
+                review_leg(
+                    "wd-2",
+                    "acc-a",
+                    "WITHDRAWAL",
+                    "2024-06-10T10:00:00Z",
+                    dec!(75),
+                ),
+                review_leg(
+                    "dep-2b",
+                    "acc-b",
+                    "DEPOSIT",
+                    "2024-06-12T10:00:00Z",
+                    dec!(75),
+                ),
+                review_leg(
+                    "dep-2c",
+                    "acc-c",
+                    "DEPOSIT",
+                    "2024-06-10T12:00:00Z",
+                    dec!(75),
+                ),
+                // A deposit back into the same account is not a transfer.
+                review_leg(
+                    "wd-3",
+                    "acc-a",
+                    "WITHDRAWAL",
+                    "2024-06-20T10:00:00Z",
+                    dec!(60),
+                ),
+                review_leg(
+                    "dep-3-same",
+                    "acc-a",
+                    "DEPOSIT",
+                    "2024-06-20T12:00:00Z",
+                    dec!(60),
+                ),
+                // Neither is a different amount, nor a deposit too late.
+                review_leg(
+                    "dep-3-amount",
+                    "acc-b",
+                    "DEPOSIT",
+                    "2024-06-20T12:00:00Z",
+                    dec!(61),
+                ),
+                review_leg(
+                    "dep-3-late",
+                    "acc-b",
+                    "DEPOSIT",
+                    "2024-06-28T12:00:00Z",
+                    dec!(60),
+                ),
+                // A card's charge is spending, not one side of a transfer.
+                review_leg(
+                    "card-charge",
+                    "card",
+                    "WITHDRAWAL",
+                    "2024-07-01T10:00:00Z",
+                    dec!(40),
+                ),
+                review_leg(
+                    "dep-4",
+                    "acc-b",
+                    "DEPOSIT",
+                    "2024-07-01T12:00:00Z",
+                    dec!(40),
+                ),
+            ],
+            vec![
+                create_test_account("acc-a", "USD"),
+                create_test_account("acc-b", "USD"),
+                create_test_account("acc-c", "USD"),
+                card,
+            ],
+        );
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        assert!(review.certain.is_empty());
+        assert!(review.needs_review.is_empty());
+        assert_eq!(
+            cash_flow_rows(&review),
+            vec![("wd-2", vec!["dep-2c", "dep-2b"]), ("wd-1", vec!["dep-1"])]
+        );
+        for candidate in review
+            .cash_flow_pairs
+            .iter()
+            .flat_map(|row| &row.candidates)
+        {
+            assert_ne!(candidate.confidence, "high");
+        }
+    }
+
+    fn noted_leg(
+        id: &str,
+        account_id: &str,
+        activity_type: &str,
+        date: &str,
+        amount: Decimal,
+        notes: &str,
+    ) -> Activity {
+        let mut leg = review_leg(id, account_id, activity_type, date, amount);
+        leg.notes = Some(notes.to_string());
+        leg
+    }
+
+    /// Bank statements of both sides of a UPI transfer carry its RRN. A
+    /// shared one settles the pair even among many look-alike amounts, and
+    /// differing ones rule a pair out.
+    #[tokio::test]
+    async fn review_pairs_deposits_and_withdrawals_by_bank_reference() {
+        let day = "2024-11-04T00:00:00Z";
+        let (service, _, _) = review_service(vec![
+            // acc-b is HDFC: the deposit names the RRN.
+            noted_leg(
+                "dep-431",
+                "acc-b",
+                "DEPOSIT",
+                day,
+                dec!(50),
+                "TXN TIME 10:46:12 (No. 667412214431)",
+            ),
+            noted_leg(
+                "dep-850",
+                "acc-b",
+                "DEPOSIT",
+                day,
+                dec!(50),
+                "TXN TIME 10:44:07 (No. 667400719850)",
+            ),
+            // acc-a is BOI: each withdrawal names its own RRN.
+            noted_leg(
+                "wd-850",
+                "acc-a",
+                "WITHDRAWAL",
+                day,
+                dec!(50),
+                "UPI/667400719850/DR/SUJOY /HDFC/sujoym-1@UPI",
+            ),
+            noted_leg(
+                "wd-431",
+                "acc-a",
+                "WITHDRAWAL",
+                day,
+                dec!(50),
+                "UPI/667412214431/DR/SUJOY /HDFC/sujoym-1@UPI",
+            ),
+            // acc-c pays a cafe the same amount: another RRN, no match.
+            noted_leg(
+                "wd-cafe",
+                "acc-c",
+                "WITHDRAWAL",
+                day,
+                dec!(50),
+                "UPI/Mohit cafe/XX0444@ybl/UPI/YES BANK L/630836783166/ICI28cd9f17d1054c3393d9a01d1c3752c3",
+            ),
+            // A NEFT credit and a UPI debit with different references.
+            noted_leg(
+                "dep-neft",
+                "acc-c",
+                "DEPOSIT",
+                "2024-11-01T00:00:00Z",
+                dec!(2),
+                "NEFT/IN12630562295309/SUJOY MUKHERJEE/ICICI BANK LIMITED/",
+            ),
+            noted_leg(
+                "wd-upi",
+                "acc-a",
+                "WITHDRAWAL",
+                "2024-11-04T00:00:00Z",
+                dec!(2),
+                "UPI/667442211901/DR/SUJOY /HDFC/sujoym-1@UPI",
+            ),
+            // No reference on one side: still offered on amount and date.
+            noted_leg(
+                "wd-plain",
+                "acc-a",
+                "WITHDRAWAL",
+                "2024-11-10T00:00:00Z",
+                dec!(7),
+                "ATM 9876543210",
+            ),
+            noted_leg(
+                "dep-plain",
+                "acc-b",
+                "DEPOSIT",
+                "2024-11-10T00:00:00Z",
+                dec!(7),
+                "IMPS/667500000001/SELF",
+            ),
+        ]);
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        let mut rows = cash_flow_rows(&review);
+        rows.sort();
+        assert_eq!(
+            rows,
+            vec![
+                ("wd-431", vec!["dep-431"]),
+                ("wd-850", vec!["dep-850"]),
+                ("wd-plain", vec!["dep-plain"]),
+            ]
+        );
+        let reasons = |id: &str| {
+            review
+                .cash_flow_pairs
+                .iter()
+                .find(|row| row.activity.id == id)
+                .map(|row| row.candidates[0].reason_codes.clone())
+                .expect("row")
+        };
+        assert!(reasons("wd-431").contains(&TransferMatchReason::SameReference));
+        assert!(!reasons("wd-plain").contains(&TransferMatchReason::SameReference));
+    }
+
+    /// HDFC prints a NEFT UTR cut to 12 characters; the paying bank prints
+    /// it whole. The cut one still matches, and IMPS payments of the same
+    /// amount that day, with their own RRNs, do not.
+    #[tokio::test]
+    async fn review_matches_a_neft_reference_cut_short() {
+        let day = "2024-01-18T00:00:00Z";
+        let (service, _, _) = review_service(vec![
+            noted_leg(
+                "dep-hdfc",
+                "acc-b",
+                "DEPOSIT",
+                day,
+                dec!(100000),
+                "TXN TIME 10:32:01 (No. HS9240183024)",
+            ),
+            noted_leg(
+                "wd-neft",
+                "acc-a",
+                "WITHDRAWAL",
+                day,
+                dec!(100000),
+                "BIL/NEFT/HS92401830243261/Cc/Sujoy Mukh/HDFC000002 (No. -)",
+            ),
+            noted_leg(
+                "wd-imps-1",
+                "acc-a",
+                "WITHDRAWAL",
+                day,
+                dec!(100000),
+                "MMT/IMPS/401821789804/Cc pay B5788829/Sujoy Mukh/",
+            ),
+            noted_leg(
+                "wd-imps-2",
+                "acc-a",
+                "WITHDRAWAL",
+                day,
+                dec!(100000),
+                "MMT/IMPS/401821792244/Cc bill B578882/Tuhina Muk/",
+            ),
+        ]);
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        assert_eq!(cash_flow_rows(&review), vec![("wd-neft", vec!["dep-hdfc"])]);
+        assert!(review.cash_flow_pairs[0].candidates[0]
+            .reason_codes
+            .contains(&TransferMatchReason::SameReference));
+
+        let candidates = service
+            .find_transfer_match_candidates(TransferMatchCandidateRequest {
+                activity_id: "dep-hdfc".to_string(),
+                window_days: None,
+                limit: None,
+                include_cash_flows: true,
+            })
+            .expect("candidates");
+        assert_eq!(candidates[0].activity.id, "wd-neft");
+        for candidate in &candidates[1..] {
+            assert_eq!(
+                candidate.warning_codes,
+                vec![TransferMatchWarning::ReferencesDiffer]
+            );
+        }
+    }
+
+    /// The dialog lists a shared reference first and differing ones last,
+    /// with a warning, so a pair can still be linked by hand.
+    #[tokio::test]
+    async fn match_candidates_rank_a_shared_bank_reference_first() {
+        let day = "2024-11-04T00:00:00Z";
+        let (service, _, _) = review_service(vec![
+            noted_leg(
+                "dep-431",
+                "acc-b",
+                "DEPOSIT",
+                day,
+                dec!(50),
+                "TXN TIME 10:46:12 (No. 667412214431)",
+            ),
+            noted_leg(
+                "wd-other",
+                "acc-a",
+                "WITHDRAWAL",
+                day,
+                dec!(50),
+                "UPI/667400719850/DR/SUJOY",
+            ),
+            review_leg("wd-none", "acc-c", "WITHDRAWAL", day, dec!(50)),
+            noted_leg(
+                "wd-431",
+                "acc-a",
+                "WITHDRAWAL",
+                "2024-11-05T00:00:00Z",
+                dec!(50),
+                "UPI/667412214431/DR/SUJOY",
+            ),
+        ]);
+
+        let candidates = service
+            .find_transfer_match_candidates(TransferMatchCandidateRequest {
+                activity_id: "dep-431".to_string(),
+                window_days: None,
+                limit: None,
+                include_cash_flows: true,
+            })
+            .expect("candidates");
+
+        let ids: Vec<&str> = candidates
+            .iter()
+            .map(|candidate| candidate.activity.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["wd-431", "wd-none", "wd-other"]);
+        assert!(candidates[0]
+            .reason_codes
+            .contains(&TransferMatchReason::SameReference));
+        assert_eq!(
+            candidates[2].warning_codes,
+            vec![TransferMatchWarning::ReferencesDiffer]
+        );
+    }
+
+    /// A deposit already offered as a transfer's other side, or already in a
+    /// pair, is not offered again for a withdrawal.
+    #[tokio::test]
+    async fn review_leaves_out_cash_flows_offered_or_linked_elsewhere() {
+        let mut linked_in = review_leg(
+            "in-linked",
+            "acc-b",
+            "TRANSFER_IN",
+            "2024-08-01T10:00:00Z",
+            dec!(30),
+        );
+        linked_in.source_group_id = Some("group-1".to_string());
+        let mut linked_out = review_leg(
+            "out-linked",
+            "acc-a",
+            "TRANSFER_OUT",
+            "2024-08-01T10:00:00Z",
+            dec!(30),
+        );
+        linked_out.source_group_id = Some("group-1".to_string());
+        let (service, _, _) = review_service(vec![
+            review_leg(
+                "out-1",
+                "acc-c",
+                "TRANSFER_OUT",
+                "2024-08-05T10:00:00Z",
+                dec!(200),
+            ),
+            review_leg(
+                "dep-1",
+                "acc-b",
+                "DEPOSIT",
+                "2024-08-05T11:00:00Z",
+                dec!(200),
+            ),
+            review_leg(
+                "wd-1",
+                "acc-a",
+                "WITHDRAWAL",
+                "2024-08-05T09:00:00Z",
+                dec!(200),
+            ),
+            linked_in,
+            linked_out,
+            review_leg(
+                "wd-2",
+                "acc-c",
+                "WITHDRAWAL",
+                "2024-08-01T10:00:00Z",
+                dec!(30),
+            ),
+        ]);
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        assert_eq!(review_rows(&review), vec![("out-1", vec!["dep-1"])]);
+        assert!(cash_flow_rows(&review).is_empty());
+    }
+
     /// Legs that certain pairs take are dropped before the review keeps a
     /// row's candidates, so a match behind many of them still shows.
     #[tokio::test]

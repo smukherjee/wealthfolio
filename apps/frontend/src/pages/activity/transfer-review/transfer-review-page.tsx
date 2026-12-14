@@ -32,6 +32,7 @@ import { useBackNavigation } from "@/pages/layouts/mobile-stack/use-mobile-stack
 import {
   Badge,
   Button,
+  Checkbox,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -53,7 +54,7 @@ import {
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 
 import { ActivityTypeBadge } from "../components/activity-type-badge";
-import { candidateWarnings } from "../components/transfer-link-utils";
+import { candidateWarnings, sharesReference } from "../components/transfer-link-utils";
 import {
   TransferMatchDialog,
   externalTransferUpdatePayload,
@@ -67,6 +68,7 @@ import {
   isMarkedExternal,
   isOutflow,
   isCardCredit,
+  isSelectable,
   needsConversion,
   pairInFlowOrder,
   reviewPairs,
@@ -305,7 +307,13 @@ function PairRow({
               // Buttons and menu items do their own thing. React bubbles clicks
               // here from the row menu's portal too, which sits outside the row.
               if (!event.currentTarget.contains(event.target as Node)) return;
-              if ((event.target as HTMLElement).closest("button, a, [role='menuitem']")) return;
+              if (
+                (event.target as HTMLElement).closest(
+                  "button, a, [role='menuitem'], [role='checkbox']",
+                )
+              ) {
+                return;
+              }
               onOpen();
             }
           : undefined
@@ -839,8 +847,17 @@ function LinkResultCard({
   );
 }
 
-/** What to know about a pair in Needs a look, one line each. */
-function pairStatus(t: TFunction, pair: ReviewPair, accountMap: Map<string, Account>): RowStatus[] {
+/**
+ * What to know about a pair in Needs a look, one line each. `convertsBoth`
+ * drops the line saying the candidate becomes the transfer's other side, for
+ * a pair where linking converts both sides.
+ */
+function pairStatus(
+  t: TFunction,
+  pair: ReviewPair,
+  accountMap: Map<string, Account>,
+  convertsBoth = false,
+): RowStatus[] {
   const status: RowStatus[] = [];
   if (isCardCredit(pair.row.activity)) {
     status.push({ tone: "info", text: t("activity:transfer_review.card_credit_hint") });
@@ -875,6 +892,9 @@ function pairStatus(t: TFunction, pair: ReviewPair, accountMap: Map<string, Acco
     rivals.length > 0
       ? candidate.warningCodes?.filter((warning) => warning.code !== "another_match")
       : candidate.warningCodes;
+  if (sharesReference(candidate)) {
+    status.push({ tone: "info", text: t("activity:transfer_match.same_reference") });
+  }
   for (const text of candidateWarnings(t, { ...candidate, warningCodes })) {
     status.push({ tone: "warning", text });
   }
@@ -884,7 +904,7 @@ function pairStatus(t: TFunction, pair: ReviewPair, accountMap: Map<string, Acco
       text: t("activity:transfer_review.marked_external_badge"),
     });
   }
-  if (needsConversion(candidate)) {
+  if (needsConversion(candidate) && !convertsBoth) {
     status.push({
       tone: "info",
       text: t("activity:transfer_review.converts_hint"),
@@ -1081,6 +1101,175 @@ function NeedsReviewCard({
     </section>
   );
 }
+/** What the deposits and withdrawals card needs from the page. */
+interface CashFlowPairHandlers {
+  busyId: string | null;
+  disabled: boolean;
+  selected: ReadonlySet<string>;
+  onToggle: (pair: ReviewPair, checked: boolean) => void;
+  onLink: (pair: ReviewPair) => void;
+  onOpen: (pair: ReviewPair) => void;
+  onSkip: (pair: ReviewPair) => void;
+}
+
+function CashFlowPairRow({
+  pair,
+  accountMap,
+  handlers,
+}: {
+  pair: ReviewPair;
+  accountMap: Map<string, Account>;
+  handlers: CashFlowPairHandlers;
+}) {
+  const { t } = useTranslation();
+  const { row, candidate } = pair;
+  if (!candidate) return null;
+  const [from, to] = pairInFlowOrder(row.activity, candidate.activity);
+  const selectable = isSelectable(pair);
+  return (
+    <PairRow
+      from={from}
+      to={to}
+      accountMap={accountMap}
+      status={pairStatus(t, pair, accountMap, true)}
+      onOpen={() => handlers.onOpen(pair)}
+      testId="transfer-review-cash-pair"
+      actions={
+        <>
+          <span
+            className="flex min-h-9 items-center"
+            title={selectable ? undefined : t("activity:transfer_review.select_shared_leg")}
+          >
+            <Checkbox
+              checked={selectable && handlers.selected.has(pair.key)}
+              disabled={handlers.disabled || !selectable}
+              onCheckedChange={(checked) => handlers.onToggle(pair, checked === true)}
+              aria-label={t("activity:transfer_review.select_pair")}
+            />
+          </span>
+          <RowButton
+            icon
+            busy={handlers.busyId === pair.key}
+            disabled={handlers.disabled}
+            label={t("activity:transfer_review.link")}
+            onClick={() => handlers.onLink(pair)}
+          />
+          <RowMenu
+            disabled={handlers.disabled}
+            items={[
+              {
+                label: t("activity:operations.more_details"),
+                onClick: () => handlers.onOpen(pair),
+              },
+              {
+                label: t("activity:transfer_review.skip"),
+                onClick: () => handlers.onSkip(pair),
+              },
+            ]}
+          />
+        </>
+      }
+    />
+  );
+}
+
+/**
+ * Withdrawals whose amount arrived in another account as a deposit. None is
+ * certain, so each pair is ticked before linking; a pair sharing a leg with
+ * another is linked on its own.
+ */
+function CashFlowPairsCard({
+  pairs,
+  accountMap,
+  handlers,
+  onSelectAll,
+  onClearSelection,
+  onLinkSelected,
+}: {
+  pairs: ReviewPair[];
+  accountMap: Map<string, Account>;
+  handlers: CashFlowPairHandlers;
+  onSelectAll: () => void;
+  onClearSelection: () => void;
+  onLinkSelected: () => void;
+}) {
+  const { t } = useTranslation();
+  const isMobile = useIsMobileViewport();
+  const visible = useVisibleCount();
+  const selectedCount = pairs.filter(
+    (pair) => isSelectable(pair) && handlers.selected.has(pair.key),
+  ).length;
+  const selectableCount = pairs.filter(isSelectable).length;
+
+  const linkSelectedButton = (
+    <Button
+      onClick={onLinkSelected}
+      disabled={handlers.disabled || selectedCount === 0}
+      className={cn(isMobile && "w-full")}
+      data-testid="transfer-review-link-selected"
+    >
+      <Icons.Link className="me-2 h-4 w-4" />
+      {t("activity:transfer_review.link_selected", { count: selectedCount })}
+    </Button>
+  );
+
+  return (
+    <section
+      aria-labelledby="transfer-review-cash-pairs"
+      className={cn(cardSurfaceClassName, SUBGRID)}
+      data-testid="transfer-review-cash-pairs"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4 p-4 sm:col-span-full md:p-5">
+        <SectionHeading
+          id="transfer-review-cash-pairs"
+          title={t("activity:transfer_review.cash_pairs_title")}
+          description={t("activity:transfer_review.cash_pairs_desc")}
+          count={pairs.length}
+          className="flex-1 basis-80"
+        />
+        {isMobile ? null : linkSelectedButton}
+      </div>
+      {selectableCount > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 border-t px-4 py-2 sm:col-span-full md:px-5">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={handlers.disabled || selectedCount === selectableCount}
+            onClick={onSelectAll}
+          >
+            {t("activity:transfer_review.select_all_single", { count: selectableCount })}
+          </Button>
+          {selectedCount > 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={handlers.disabled}
+              onClick={onClearSelection}
+            >
+              {t("activity:transfer_review.clear_selection")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      <ul className={SUBGRID}>
+        {pairs.slice(0, visible.count).map((pair) => (
+          <CashFlowPairRow key={pair.key} pair={pair} accountMap={accountMap} handlers={handlers} />
+        ))}
+      </ul>
+      {pairs.length > visible.count ? (
+        <div className="border-t sm:col-span-full">
+          <ShowMoreButton onClick={visible.showMore} />
+        </div>
+      ) : null}
+      {isMobile ? (
+        <div className="bg-card/95 sticky bottom-(--mobile-nav-total-offset) z-10 rounded-b-(--card-radius) border-t p-3 backdrop-blur-md sm:col-span-full">
+          {linkSelectedButton}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 /**
  * Match transfers: pairs certain enough to link together in one action, and
  * the other unlinked transfers the Health Center reports, each with its likely
@@ -1134,9 +1323,21 @@ export function TransferReviewPage() {
     () => allPairs.filter((pair) => !skipped.has(pair.key)),
     [allPairs, skipped],
   );
+  const allCashPairs = useMemo(() => reviewPairs(review?.cashFlowPairs ?? []), [review]);
+  const cashPairs = useMemo(
+    () => allCashPairs.filter((pair) => !skipped.has(pair.key)),
+    [allCashPairs, skipped],
+  );
+  // Ticked deposit and withdrawal pairs, by key, for this visit only.
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
 
   const skippedCount =
-    (review?.certain.length ?? 0) - certain.length + allPairs.length - pairs.length;
+    (review?.certain.length ?? 0) -
+    certain.length +
+    allPairs.length -
+    pairs.length +
+    allCashPairs.length -
+    cashPairs.length;
   // A certain pair skips by its row; a pair in Needs a look by its own key.
   const skip = (key: string) => setSkipped((current) => new Set(current).add(key));
   const linking = linkRun?.status === "running";
@@ -1172,6 +1373,46 @@ export function TransferReviewPage() {
     // pair that was just linked.
     await queryClient.invalidateQueries();
     setLinkRun({ status: "finished", linked, failures, notSent: rows.length - sent });
+  };
+
+  /**
+   * Links the ticked deposit and withdrawal pairs one at a time, each
+   * converting both sides into a transfer. A pair whose split removal is
+   * declined is left as it is.
+   */
+  const linkSelected = async () => {
+    const chosen = cashPairs.filter((pair) => isSelectable(pair) && selected.has(pair.key));
+    stopRequested.current = false;
+    setLinkRun({ status: "running", done: 0, total: chosen.length, stopping: false });
+    let linked = 0;
+    let sent = 0;
+    const failures: LinkFailure[] = [];
+    for (const pair of chosen) {
+      if (stopRequested.current) break;
+      const { row, candidate } = pair;
+      if (!candidate) continue;
+      sent += 1;
+      try {
+        const request = await reviewConversion({
+          activityId: row.activity.id,
+          counterpartActivityId: candidate.activity.id,
+        });
+        await convertToInternalTransfer(request);
+        linked += 1;
+      } catch (failure) {
+        if (!isActivityEditCancelled(failure)) {
+          failures.push({
+            row: { ...row, candidates: [candidate] },
+            message: errorMessage(failure),
+          });
+        }
+      }
+      const done = sent;
+      setLinkRun((run) => (run?.status === "running" ? { ...run, done } : run));
+    }
+    setSelected(new Set());
+    await queryClient.invalidateQueries();
+    setLinkRun({ status: "finished", linked, failures, notSent: chosen.length - sent });
   };
 
   const stopLinking = () => {
@@ -1245,7 +1486,11 @@ export function TransferReviewPage() {
     setSheet({ source: from, counterpartId: to.id });
   };
 
-  const isEmpty = !!review && review.certain.length === 0 && review.needsReview.length === 0;
+  const isEmpty =
+    !!review &&
+    review.certain.length === 0 &&
+    review.needsReview.length === 0 &&
+    review.cashFlowPairs.length === 0;
 
   return (
     <Page>
@@ -1335,6 +1580,35 @@ export function TransferReviewPage() {
                       if (pair.candidate) void linkRow(pair.row, pair.candidate, pair.key);
                     },
                     onMarkExternal: (pair) => void markExternal(pair.row.activity, pair.key),
+                    onOpen: (pair) => openPair(pair.row, pair.candidate),
+                    onSkip: (pair) => skip(pair.key),
+                  }}
+                />
+              ) : null}
+
+              {cashPairs.length > 0 ? (
+                <CashFlowPairsCard
+                  pairs={cashPairs}
+                  accountMap={accountMap}
+                  onSelectAll={() =>
+                    setSelected(new Set(cashPairs.filter(isSelectable).map((pair) => pair.key)))
+                  }
+                  onClearSelection={() => setSelected(new Set())}
+                  onLinkSelected={() => void linkSelected()}
+                  handlers={{
+                    busyId: busy,
+                    disabled,
+                    selected,
+                    onToggle: (pair, checked) =>
+                      setSelected((current) => {
+                        const next = new Set(current);
+                        if (checked) next.add(pair.key);
+                        else next.delete(pair.key);
+                        return next;
+                      }),
+                    onLink: (pair) => {
+                      if (pair.candidate) void linkRow(pair.row, pair.candidate, pair.key);
+                    },
                     onOpen: (pair) => openPair(pair.row, pair.candidate),
                     onSkip: (pair) => skip(pair.key),
                   }}

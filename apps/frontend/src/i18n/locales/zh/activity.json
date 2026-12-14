@@ -465,6 +465,8 @@
     "warning_dates_differ_other": "日期相差 {{count}} 天。",
     "warning_currencies_differ": "货币不同（{{source}} / {{candidate}}）。",
     "warning_prices_differ": "价格不同。",
+    "warning_references_differ": "参考编号不同。",
+    "same_reference": "参考编号相同",
     "warning_amount_mismatch": "金额或数量不完全匹配。",
     "warning_stale_link": "现有的失效转账关联将被替换。",
     "error_load_suggestions": "无法加载建议匹配项。",
@@ -546,7 +548,16 @@
     "empty_desc": "没有缺少另一端的转账。",
     "section_card_credit": "可能是还款的信用卡退款",
     "section_card_credit_hint": "另一个账户转出了相同金额。如果是信用卡还款，请关联；如果是真正的退款，请跳过。",
-    "card_credit_hint": "已记为信用卡退款。关联后将变为信用卡还款。"
+    "card_credit_hint": "已记为信用卡退款。关联后将变为信用卡还款。",
+    "cash_pairs_title": "可能是转账的存款和取款",
+    "cash_pairs_desc": "相同金额从您的一个账户转出，并在 7 天内转入另一个账户。勾选属于您账户之间转账的配对，然后关联它们。关联后两边都会变为转账。",
+    "select_pair": "选择此配对",
+    "select_shared_leg": "另一个配对与此配对共用一边。请单独关联正确的那个。",
+    "select_all_single_one": "选择仅有一个匹配的 {{count}} 个配对",
+    "select_all_single_other": "选择全部仅有一个匹配的 {{count}} 个配对",
+    "clear_selection": "清除选择",
+    "link_selected_one": "关联所选的 {{count}} 个配对",
+    "link_selected_other": "关联所选的 {{count}} 个配对"
   },
   "form": {
     "section_conversion": "基金转换",

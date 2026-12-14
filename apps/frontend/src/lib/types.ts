@@ -488,13 +488,15 @@ export type TransferMatchReason =
   | "same_date"
   | "same_time"
   | "same_account"
-  | "cash_fx_conversion";
+  | "cash_fx_conversion"
+  | "same_reference";
 
 export type TransferMatchWarning =
   | { code: "dates_differ"; days: number }
   | { code: "currencies_differ"; source: string; candidate: string }
   | { code: "prices_differ" }
-  | { code: "another_match" };
+  | { code: "another_match" }
+  | { code: "references_differ" };
 
 export interface TransferMatchCandidate {
   activity: Activity;
@@ -530,6 +532,11 @@ export interface TransferMatchReview {
   certain: UnlinkedTransfer[];
   /** The rest, each with its best candidates (possibly none). */
   needsReview: UnlinkedTransfer[];
+  /**
+   * Withdrawals whose amount arrived in another account as a deposit, each
+   * with its deposits best first. Never certain; linking converts both.
+   */
+  cashFlowPairs: UnlinkedTransfer[];
 }
 
 export interface TransferPairLinkRequest {

@@ -471,6 +471,8 @@
     "warning_dates_differ_many": "Les dates diffèrent de {{count}} jours.",
     "warning_currencies_differ": "Les devises diffèrent ({{source}} / {{candidate}}).",
     "warning_prices_differ": "Les prix diffèrent.",
+    "warning_references_differ": "Les numéros de référence diffèrent.",
+    "same_reference": "Même numéro de référence",
     "warning_amount_mismatch": "Le montant ou la quantité ne correspond pas exactement.",
     "warning_stale_link": "Le lien de transfert obsolète existant sera remplacé.",
     "error_load_suggestions": "Impossible de charger les correspondances suggérées.",
@@ -565,7 +567,18 @@
     "empty_desc": "Aucun virement n’attend son autre côté.",
     "section_card_credit": "Remboursements de carte qui sont peut-être des paiements",
     "section_card_credit_hint": "Le même montant est sorti d'un autre compte. S'il a payé la carte, liez-les ; si c'est un vrai remboursement, ignorez-le.",
-    "card_credit_hint": "Enregistré comme remboursement sur la carte. Le lier en fait le paiement de la carte."
+    "card_credit_hint": "Enregistré comme remboursement sur la carte. Le lier en fait le paiement de la carte.",
+    "cash_pairs_title": "Dépôts et retraits qui pourraient être des transferts",
+    "cash_pairs_desc": "Le même montant a quitté l'un de vos comptes et est arrivé sur un autre en moins de 7 jours. Cochez les paires qui sont des transferts entre vos comptes, puis liez-les. Les lier transforme les deux côtés en transfert.",
+    "select_pair": "Sélectionner cette paire",
+    "select_shared_leg": "Une autre paire partage un côté avec celle-ci. Liez la bonne séparément.",
+    "select_all_single_one": "Sélectionner la {{count}} paire avec une seule correspondance",
+    "select_all_single_many": "Sélectionner les {{count}} paires avec une seule correspondance",
+    "select_all_single_other": "Sélectionner les {{count}} paires avec une seule correspondance",
+    "clear_selection": "Effacer la sélection",
+    "link_selected_one": "Lier {{count}} paire sélectionnée",
+    "link_selected_many": "Lier {{count}} paires sélectionnées",
+    "link_selected_other": "Lier {{count}} paires sélectionnées"
   },
   "form": {
     "section_conversion": "Arbitrage",

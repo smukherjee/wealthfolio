@@ -98,6 +98,13 @@ export function candidateWarnings(t: TFunction, candidate: TransferMatchCandidat
         return t("activity:transfer_match.warning_prices_differ");
       case "another_match":
         return t("activity:transfer_review.warning_another_match");
+      case "references_differ":
+        return t("activity:transfer_match.warning_references_differ");
     }
   });
+}
+
+/** Whether both sides' notes carry the same bank reference number. */
+export function sharesReference(candidate: TransferMatchCandidate): boolean {
+  return candidate.reasonCodes?.includes("same_reference") ?? false;
 }

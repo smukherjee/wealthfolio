@@ -156,8 +156,10 @@ function linkedAll(pairs: TransferPairLinkRequest[]): LinkTransferPairsResult {
   };
 }
 
-function renderPage(review: TransferMatchReview) {
-  vi.mocked(reviewTransferMatches).mockResolvedValue(review);
+function renderPage(
+  review: Omit<TransferMatchReview, "cashFlowPairs"> & Partial<TransferMatchReview>,
+) {
+  vi.mocked(reviewTransferMatches).mockResolvedValue({ cashFlowPairs: [], ...review });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
@@ -624,6 +626,100 @@ describe("Match transfers review", () => {
     for (const reviewRow of rows) {
       expect(sides(reviewRow)).toEqual(["TFSA", "RRSP"]);
     }
+  });
+
+  it("links the ticked deposit and withdrawal pairs, converting both sides", async () => {
+    const user = userEvent.setup();
+    vi.mocked(convertToInternalTransfer).mockResolvedValue({
+      transferOut: leg("wd-1", "bank", "TRANSFER_OUT"),
+      transferIn: leg("dep-1", "tfsa", "TRANSFER_IN"),
+    });
+    renderPage({
+      certain: [],
+      needsReview: [],
+      cashFlowPairs: [
+        row(leg("wd-1", "bank", "WITHDRAWAL", "500"), [
+          candidate(leg("dep-1", "tfsa", "DEPOSIT", "500")),
+        ]),
+        row(leg("wd-2", "bank", "WITHDRAWAL", "75"), [
+          candidate(leg("dep-2", "rrsp", "DEPOSIT", "75")),
+        ]),
+        // Two deposits match: each pair is linked on its own.
+        row(leg("wd-3", "bank", "WITHDRAWAL", "60"), [
+          candidate(leg("dep-3a", "tfsa", "DEPOSIT", "60")),
+          candidate(leg("dep-3b", "rrsp", "DEPOSIT", "60")),
+        ]),
+      ],
+    });
+
+    const card = await screen.findByTestId("transfer-review-cash-pairs");
+    const rows = within(card).getAllByTestId("transfer-review-cash-pair");
+    expect(rows).toHaveLength(4);
+    expect(sides(rows[0])).toEqual(["BankWithdrawal", "TFSADeposit"]);
+    // Linking converts both sides, so no row says only one becomes the other side.
+    expect(
+      within(card).queryByText(enActivity.transfer_review.converts_hint),
+    ).not.toBeInTheDocument();
+    const boxes = within(card).getAllByRole("checkbox", { name: "Select this pair" });
+    expect(boxes[2]).toHaveAttribute("aria-disabled", "true");
+    expect(boxes[3]).toHaveAttribute("aria-disabled", "true");
+    const linkSelected = within(card).getByTestId("transfer-review-link-selected");
+    expect(linkSelected).toBeDisabled();
+
+    await user.click(
+      within(card).getByRole("button", { name: "Select all 2 pairs with one match" }),
+    );
+    expect(linkSelected).toHaveTextContent("Link 2 selected pairs");
+    await user.click(boxes[1]);
+    expect(linkSelected).toHaveTextContent("Link 1 selected pair");
+    // Ticking a pair does not open its details.
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(linkSelected);
+
+    await waitFor(() => expect(convertToInternalTransfer).toHaveBeenCalledTimes(1));
+    expect(convertToInternalTransfer).toHaveBeenCalledWith({
+      activityId: "wd-1",
+      counterpartActivityId: "dep-1",
+      splitReview: [],
+    });
+    expect(linkTransferPairs).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("transfer-review-result")).toHaveTextContent("1 pair linked");
+  });
+
+  it("says when a deposit and withdrawal pair shares a bank reference number", async () => {
+    renderPage({
+      certain: [],
+      needsReview: [],
+      cashFlowPairs: [
+        row(leg("wd-1", "bank", "WITHDRAWAL"), [
+          candidate(leg("dep-1", "tfsa", "DEPOSIT"), {
+            reasonCodes: ["same_amount", "same_currency", "same_date", "same_reference"],
+          }),
+        ]),
+      ],
+    });
+
+    const pair = await screen.findByTestId("transfer-review-cash-pair");
+    expect(pair).toHaveTextContent(enActivity.transfer_match.same_reference);
+  });
+
+  it("reports a deposit and withdrawal pair that could not be linked", async () => {
+    const user = userEvent.setup();
+    vi.mocked(convertToInternalTransfer).mockRejectedValue(new Error("already linked"));
+    renderPage({
+      certain: [],
+      needsReview: [],
+      cashFlowPairs: [
+        row(leg("wd-1", "bank", "WITHDRAWAL"), [candidate(leg("dep-1", "tfsa", "DEPOSIT"))]),
+      ],
+    });
+
+    await user.click(await screen.findByRole("checkbox", { name: "Select this pair" }));
+    await user.click(screen.getByTestId("transfer-review-link-selected"));
+
+    const result = await screen.findByTestId("transfer-review-result");
+    expect(result).toHaveTextContent("0 pairs linked");
+    expect(result).toHaveTextContent("1 could not be linked");
   });
 
   it("says when nothing is left to match", async () => {
