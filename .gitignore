@@ -126,3 +126,7 @@ wealthfolio.db
 
 # tokensave code index (local, regenerated)
 .tokensave/
+
+# graphify
+.graphify/
+graphify-out/
