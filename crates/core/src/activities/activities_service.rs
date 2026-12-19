@@ -271,6 +271,24 @@ struct TransferScan {
     open_account_ids: HashSet<String>,
 }
 
+/// An ATM cash withdrawal (`NFS/CASH WDL/…` in Indian narrations, or the
+/// bare `NFS/WDL` shape): the money left as physical cash, so no account
+/// holds its other side. The matcher neither suggests such a row as a
+/// transfer's other side nor lists it as a side waiting for one.
+fn is_atm_cash_withdrawal(activity: &Activity) -> bool {
+    let tokens: Vec<&str> = activity
+        .notes
+        .as_deref()
+        .unwrap_or_default()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .collect();
+    tokens.windows(2).any(|pair| {
+        (pair[0].eq_ignore_ascii_case("CASH") && pair[1].eq_ignore_ascii_case("WDL"))
+            || (pair[0].eq_ignore_ascii_case("NFS") && pair[1].eq_ignore_ascii_case("WDL"))
+    })
+}
+
 impl TransferScan {
     /// Posted transfers in active accounts with no linked other side, with
     /// their link states, newest first.
@@ -279,7 +297,9 @@ impl TransferScan {
             .every_activity
             .iter()
             .filter(|activity| {
-                activity.is_posted() && self.active_account_ids.contains(&activity.account_id)
+                activity.is_posted()
+                    && self.active_account_ids.contains(&activity.account_id)
+                    && !is_atm_cash_withdrawal(activity)
             })
             .filter_map(|activity| {
                 let state = self.transfer_resolution.link_state(activity)?;
@@ -2341,7 +2361,9 @@ impl ActivityService {
     /// letters and digits at least 12 long with 8 or more digits, as a UPI or
     /// IMPS RRN (`667412214431`) or a NEFT or RTGS UTR (`HS92401830243261`),
     /// and the runs of 12 or more digits within them. A 10-digit phone number
-    /// in a UPI handle is too short to be taken for one.
+    /// in a UPI handle is too short to be taken for one. A UTR cut short with
+    /// its bank code intact also joins, though fewer digits survived
+    /// (`is_bank_reference_cut_short`).
     fn transfer_references(activity: &Activity) -> Vec<String> {
         const MIN_DIGITS: usize = 8;
         let mut references: Vec<String> = Vec::new();
@@ -2352,10 +2374,15 @@ impl ActivityService {
             .split(|c: char| !c.is_ascii_alphanumeric())
         {
             let digits = word.chars().filter(char::is_ascii_digit).count();
-            if word.len() < Self::MIN_REFERENCE_LEN || digits < MIN_DIGITS {
+            let whole = word.len() >= Self::MIN_REFERENCE_LEN && digits >= MIN_DIGITS;
+            let cut_short = !whole && Self::is_bank_reference_cut_short(word);
+            if !whole && !cut_short {
                 continue;
             }
             references.push(word.to_ascii_uppercase());
+            if !whole {
+                continue;
+            }
             references.extend(
                 word.split(|c: char| !c.is_ascii_digit())
                     .filter(|run| run.len() >= Self::MIN_REFERENCE_LEN && run.len() < word.len())
@@ -2363,6 +2390,22 @@ impl ActivityService {
             );
         }
         references
+    }
+
+    /// Whether the word looks like a bank UTR printed cut short with its code
+    /// intact: at least 2 letters then nothing but digits, 4 or more of them,
+    /// with the whole word 12 or more characters long. HDFC prints the full
+    /// `HDFCR52026091458235580` as `HDFCR5202609`: 5 letters leave 7 digits,
+    /// under the 8-digit floor, but the word still starts the full UTR, so
+    /// `references_match`'s prefix rule pairs it with the whole one.
+    fn is_bank_reference_cut_short(word: &str) -> bool {
+        let Some(code_end) = word.find(|c: char| c.is_ascii_digit()) else {
+            return false;
+        };
+        code_end >= 2
+            && word.len() >= Self::MIN_REFERENCE_LEN
+            && word.len() - code_end >= 4
+            && word[code_end..].chars().all(|c: char| c.is_ascii_digit())
     }
 
     /// Whether two activities' references share one. A bank may print a UTR
@@ -2528,7 +2571,9 @@ impl ActivityService {
         let mut candidates: Vec<TransferMatchCandidate> = population
             .iter()
             .filter(|candidate| {
-                candidate.id != source.id && counterpart_types.contains(&candidate.effective_type())
+                candidate.id != source.id
+                    && counterpart_types.contains(&candidate.effective_type())
+                    && !is_atm_cash_withdrawal(candidate)
             })
             .filter_map(|candidate| {
                 let day_diff = Self::transfer_date_diff_days(source, candidate);
@@ -2833,6 +2878,7 @@ impl ActivityService {
             .filter(|activity| {
                 activity.effective_type() == ACTIVITY_TYPE_WITHDRAWAL
                     && scan.active_account_ids.contains(&activity.account_id)
+                    && !is_atm_cash_withdrawal(activity)
                     && is_open_cash_flow(activity)
             })
             .collect();

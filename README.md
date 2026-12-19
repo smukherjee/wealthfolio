@@ -999,3 +999,59 @@ licensed under AGPL-3.0; trademarks are not granted under that license.
 ## [![Star History Chart](https://api.star-history.com/svg?repos=wealthfolio/wealthfolio&type=Timeline)](https://star-history.com/#wealthfolio/wealthfolio&Date)
 
 Enjoy managing your wealth with **Wealthfolio**! 🚀
+
+## Setting up a fresh portfolio with bank accounts, brokers and transfers
+
+This is the order that avoids double-counted cash and wrong transfer links when
+you build a portfolio from bank statements and broker files. It was worked out
+reconciling a bank account against a broker account, using the broker's own
+funds ledger as the check.
+
+1. **Create every account first.** Bank accounts are CASH, broker and demat
+   accounts are SECURITIES. Use TRANSACTIONS tracking where you have trade
+   history and holdings snapshots only where you have just a statement of
+   positions. A transfer needs both accounts to exist.
+2. **Import bank statements first, full history,** with the balance-chain check
+   on. Keep the narration in the notes: the UPI, NEFT, IMPS or RTGS reference in
+   it is what makes exact linking possible later. Leave funding rows as plain
+   WITHDRAWAL and DEPOSIT rows for now.
+3. **Import the broker's cash ledger as the source of cash** (for Zerodha, the
+   Console funds statement). Do not create per-trade settlement deposits or
+   withdrawals, and do not add a "Balance updated manually" entry. Both only make
+   cash look balanced and double-count once real transfers are linked.
+4. **Import trades,** one row per broker trade ID, with the ID in the comment
+   (for example `TID <id>`). Import dedupe hashes type, date, amount, currency
+   and comment, so trades without a unique comment can be collapsed. Check the
+   import preview: BUY and SELL amounts should equal quantity × unit price.
+5. **Link broker funding by reference before using the review page.** Match each
+   ledger fund add to the bank WITHDRAWAL by the UPI reference in its narration;
+   fall back to amount and a date within 5 days only when no reference exists.
+   Match payouts by amount and date. Link each pair with convert-to-transfer,
+   using the broker account as the counterpart, which creates the broker-side leg
+   with the same date, amount and notes. Do not leave this to the 7-day window
+   alone: same-amount credits from unrelated accounts can be linked by mistake.
+   Leave unlinked anything the ledger does not show (for example mutual fund
+   platform payments, clearing-corporation payments that are not fund adds, and
+   small test amounts).
+6. **Link everything else in Match transfers.** Cash-flow pairs (a withdrawal and
+   a deposit in different accounts) never reach "certain", so tick them by hand
+   and read the warnings on medium and low matches. A bank debit with no row in
+   the destination account is not listed there and needs convert-to-transfer.
+7. **Correct holdings without touching cash.** Corporate actions outside the
+   trade file (bonus shares, demergers, renames) leave holdings out of line with
+   the broker's report. A corrective BUY also spends cash, so a manual deposit is
+   then needed to cancel it. Confirm a cash-neutral activity type before relying
+   on any approach.
+8. **Verify against the ledger, not only the chart.**
+   - Total fund adds and payouts in the app equal the ledger's.
+   - Closing cash equals the ledger's closing balance, less known gaps (charges,
+     mutual fund purchases, trade-settlement differences).
+   - Every transfer group has two legs with equal amounts, dated no more than a
+     day apart.
+   - Match transfers lists no unlinked rows for these accounts.
+   - Net worth has no single-day spikes.
+9. **Load market quotes last,** after the trades have created the assets.
+
+Working rules: back up the database before any edit, close the app before
+editing its database file, and prefer the app's own operations over direct SQL so
+link semantics and the sync journal stay correct.

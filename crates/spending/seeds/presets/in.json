@@ -1,0 +1,450 @@
+{
+  "presetId": "in",
+  "presetVersion": "2026-12.2",
+  "name": "India",
+  "description": "~49 expense rules covering common Indian household transactions: groceries and quick commerce, food delivery and restaurants, transport and fuel, bills, utilities, telecom, subscriptions, shopping, health, fees, household cash withdrawals, salary, interest, refunds, and capital-gains payouts.",
+  "language": "en-IN",
+  "rules": [
+    {
+      "key": "in.groceries.quick_commerce",
+      "name": "Groceries — quick commerce",
+      "pattern": "(?i)\\bblinkit\\b|\\bzepto\\b|bigbasket|instamart",
+      "matchType": "regex",
+      "categoryKey": "groceries",
+      "priority": 88,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.groceries.stores",
+      "name": "Groceries — chains",
+      "pattern": "(?i)\\bdmart\\b|jiomart|commodum|reliance ?fresh|spencer'?s|nature'?s ?basket|foodhall|smart ?bazaar|\\bgrocer",
+      "matchType": "regex",
+      "categoryKey": "groceries",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.food_delivery",
+      "name": "Food — delivery",
+      "pattern": "(?i)\\bswiggy\\b|\\bzomato\\b|dotpe|magicpin|eatsure|\\bfaasos\\b",
+      "matchType": "regex",
+      "categoryKey": "food_delivery",
+      "priority": 84,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.food_coffee",
+      "name": "Coffee shops",
+      "pattern": "(?i)starbucks|third ?wave|blue ?tokai|chai ?point|chaayos|barista|\\bcoffee\\b",
+      "matchType": "regex",
+      "categoryKey": "food_coffee",
+      "priority": 80,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.food_restaurants",
+      "name": "Restaurants",
+      "pattern": "(?i)hungerbox|\\bsmartq\\b|mahabelly|domino'?s|pizza ?hut|\\bkfc\\b|mcdonald|burger ?king|restaurant|kitchen|dhaba|biryani|dejour|raw ?juicy",
+      "matchType": "regex",
+      "categoryKey": "food_restaurants",
+      "priority": 76,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.food_alcohol",
+      "name": "Bars & liquor",
+      "pattern": "(?i)liquor|wine ?shop|madhuloka|tonique|\\bbeverages\\b",
+      "matchType": "regex",
+      "categoryKey": "food_alcohol",
+      "priority": 78,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.shopping_online",
+      "name": "Shopping — online",
+      "pattern": "(?i)\\bamazon\\b|\\bamzn\\b|flipkart|myntra|\\bajio\\b|meesho|nykaa|tata ?cliq",
+      "matchType": "regex",
+      "categoryKey": "shopping_online",
+      "priority": 85,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.shopping_electronics",
+      "name": "Electronics",
+      "pattern": "(?i)\\bcroma\\b|reliance ?digital|vijay ?sales|apple ?store",
+      "matchType": "regex",
+      "categoryKey": "shopping_electronics",
+      "priority": 85,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.shopping_clothing",
+      "name": "Clothing",
+      "pattern": "(?i)westside|\\bzudio\\b|pantaloons|adidas|\\bnike\\b|\\bpuma\\b|decathlon",
+      "matchType": "regex",
+      "categoryKey": "shopping_clothing",
+      "priority": 80,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.shopping_home",
+      "name": "Home & furniture",
+      "pattern": "(?i)\\bikea\\b|pepperf|urban ?ladder|home ?centre",
+      "matchType": "regex",
+      "categoryKey": "shopping_home",
+      "priority": 80,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.bills_subscriptions",
+      "name": "Subscriptions (OTT/media)",
+      "pattern": "(?i)netflix|spotify|hotstar|prime ?video|youtube ?premium|sonyliv|jiosaavn|\\bzee5\\b",
+      "matchType": "regex",
+      "categoryKey": "bills_subscriptions",
+      "priority": 88,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.bills_software",
+      "name": "Software & cloud",
+      "pattern": "(?i)apple\\.com|appleservices|icloud|google ?one|google ?storage|microsoft ?365|\\badobe\\b|github|jetbrains",
+      "matchType": "regex",
+      "categoryKey": "bills_software",
+      "priority": 86,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.bills_phone",
+      "name": "Phone",
+      "pattern": "(?i)airtel|vodafone|\\bbsnl\\b|\\bmtnl\\b|\\bvsnl\\b|tata ?communications|jio ?(?:prepaid|postpaid|recharge|fiber)",
+      "matchType": "regex",
+      "categoryKey": "bills_phone",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.bills_internet",
+      "name": "Internet / broadband",
+      "pattern": "(?i)jiofiber|act ?fibernet|airtel ?fiber|hathway|excitel|tata ?play ?fiber|broadband",
+      "matchType": "regex",
+      "categoryKey": "bills_internet",
+      "priority": 84,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.bills_phone.recharge",
+      "name": "Recharge / bill pay",
+      "pattern": "(?i)recharge|bill ?pay|billpay",
+      "matchType": "regex",
+      "categoryKey": "bills_phone",
+      "priority": 70,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.housing_utilities",
+      "name": "Utilities",
+      "pattern": "(?i)water ?bill|gas ?bill|power ?bill",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 76,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.housing_maintenance",
+      "name": "Society maintenance",
+      "pattern": "(?i)\\bmygate\\b|maintenance|cam ?charge",
+      "matchType": "regex",
+      "categoryKey": "housing_maintenance",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.housing_rent",
+      "name": "Rent",
+      "pattern": "(?i)\\brent\\b",
+      "matchType": "regex",
+      "categoryKey": "housing_rent",
+      "priority": 72,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.transport_rideshare",
+      "name": "Ride hailing",
+      "pattern": "(?i)\\buber\\b|\\bola\\b|rapido|blusmart|blu ?smart",
+      "matchType": "regex",
+      "categoryKey": "transport_rideshare",
+      "priority": 84,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.transport_public",
+      "name": "Public transport / metro",
+      "pattern": "(?i)\\bdmrc\\b|metro ?rail|delhi ?metro",
+      "matchType": "regex",
+      "categoryKey": "transport_public",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.transport_gas",
+      "name": "Fuel",
+      "pattern": "(?i)petrol|indian ?oil|\\biocl\\b|hp ?petro|\\bbpcl\\b|nayara|fuel ?station",
+      "matchType": "regex",
+      "categoryKey": "transport_gas",
+      "priority": 80,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.transport_parking",
+      "name": "Parking",
+      "pattern": "(?i)parking",
+      "matchType": "regex",
+      "categoryKey": "transport_parking",
+      "priority": 78,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.travel",
+      "name": "Travel",
+      "pattern": "(?i)\\birctc\\b|indigo|vistara|air ?india|spicejet|makemytrip|goibibo|easemytrip|cleartrip|\\boyo\\b|airbnb|agoda|hotel",
+      "matchType": "regex",
+      "categoryKey": "travel",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.health_pharmacy",
+      "name": "Pharmacy",
+      "pattern": "(?i)pharmac|pharmeasy|medplus|1mg|netmeds|wellness ?forever|apollomed|ankw ?pharma",
+      "matchType": "regex",
+      "categoryKey": "health_pharmacy",
+      "priority": 84,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.health_medical",
+      "name": "Medical",
+      "pattern": "(?i)practo|apollo ?hosp|hospit|clinic|diagnostic|lal ?path|thyrocare",
+      "matchType": "regex",
+      "categoryKey": "health_medical",
+      "priority": 74,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.health_fitness",
+      "name": "Fitness",
+      "pattern": "(?i)cult\\.?fit|gold'?s ?gym|\\bgym\\b|fitness",
+      "matchType": "regex",
+      "categoryKey": "health_fitness",
+      "priority": 78,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.health_insurance",
+      "name": "Insurance",
+      "pattern": "(?i)lic ?premium|policybazaar|\\backo\\b|hdfc ?life|sbi ?life|star ?health",
+      "matchType": "regex",
+      "categoryKey": "health_insurance",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.entertainment_movies",
+      "name": "Movies",
+      "pattern": "(?i)\\bpvr\\b|\\binox\\b|bookmyshow|cinepolis",
+      "matchType": "regex",
+      "categoryKey": "entertainment_movies",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.fees_bank",
+      "name": "Bank fees",
+      "pattern": "(?i)sms ?chrg|amb ?chrg|account ?charge|penal|\\bchq rtrn|gst on|card ?annual|ledger ?folio|neft ?chg",
+      "matchType": "regex",
+      "categoryKey": "fees_bank",
+      "priority": 76,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.fees_atm",
+      "name": "ATM fees",
+      "pattern": "(?i)atm (fee|chg|charge)",
+      "matchType": "regex",
+      "categoryKey": "fees_atm",
+      "priority": 84,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.income_salary",
+      "name": "Salary",
+      "pattern": "(?i)\\bsalary\\b|payroll",
+      "matchType": "regex",
+      "categoryKey": "income_salary",
+      "priority": 85,
+      "activityType": "DEPOSIT"
+    },
+    {
+      "key": "in.income_interest",
+      "name": "Interest credited",
+      "pattern": "(?i)credit interest|\\bint\\.|\\bint\\b|\\binterest\\b|gross ?interest|\\bsbint\\b",
+      "matchType": "regex",
+      "categoryKey": "income_interest",
+      "priority": 78,
+      "activityType": "DEPOSIT"
+    },
+    {
+      "key": "in.income_tax_refund",
+      "name": "Tax refund",
+      "pattern": "(?i)tax refund|income ?tax ?ref|itns \\d+|provisional refund",
+      "matchType": "regex",
+      "categoryKey": "income_tax_refund",
+      "priority": 88,
+      "activityType": "DEPOSIT"
+    },
+    {
+      "key": "in.income_refunds",
+      "name": "Refunds",
+      "pattern": "(?i)\\brefund\\b|reversal",
+      "matchType": "regex",
+      "categoryKey": "income_refunds",
+      "priority": 72,
+      "activityType": "DEPOSIT"
+    },
+    {
+      "key": "in.income_reimbursements",
+      "name": "Reimbursements",
+      "pattern": "(?i)reimburse",
+      "matchType": "regex",
+      "categoryKey": "income_reimbursements",
+      "priority": 80,
+      "activityType": "DEPOSIT"
+    },
+    {
+      "key": "in.income_dividends",
+      "name": "Dividends",
+      "pattern": "(?i)dividend",
+      "matchType": "regex",
+      "categoryKey": "income_dividends",
+      "priority": 85,
+      "activityType": "DEPOSIT"
+    },
+    {
+      "key": "in.income_capital_gains",
+      "name": "Capital gains payouts",
+      "pattern": "(?i)folio ?→ ?bank|redemption|mutual ?fund|templeton|franklin|amc ?payout",
+      "matchType": "regex",
+      "categoryKey": "income_capital_gains",
+      "priority": 74,
+      "activityType": "DEPOSIT"
+    },
+    {
+      "key": "in.savings_fd",
+      "name": "Fixed deposits",
+      "pattern": "(?i)trf ?to ?fd|td ?initial|fixed ?deposit",
+      "matchType": "regex",
+      "categoryKey": "savings_short_term",
+      "priority": 76,
+      "activityType": "TRANSFER_OUT"
+    },
+    {
+      "key": "in.other.household_cash",
+      "name": "Household cash & services",
+      "pattern": "(?i)\\batm\\b|cash ?wdl|cash withdrawal|saloon|salon|barber|parlour|beauty",
+      "matchType": "regex",
+      "categoryKey": "other_expense",
+      "priority": 72,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.housing_utilities.electricity.north",
+      "name": "Utilities — electricity boards & discoms",
+      "pattern": "(?i)\\bbses\\b|\\bbrpl\\b|\\bbypl\\b|\\bdhbvnl\\b|\\buhbvnl\\b|\\bhvpnl\\b|up ?power|\\bupcl\\b|(?:dakshinanchal|madhyanchal|paschimanchal|purvanchal) ?vidyut|\\bdvvnl\\b|\\bmvvnl\\b|\\bpvvnl\\b|\\bpuvvnl\\b|\\bkesco\\b|\\bjvvnl\\b|\\bavvnl\\b|\\bjdvvnl\\b|rajasthan ?vidyut|\\bpspcl\\b|\\bpseb\\b",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 78,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.housing_utilities.water",
+      "name": "Utilities — water boards",
+      "pattern": "(?i)\\bdjb\\b|delhi ?jal ?board|jal ?board|\\bbwssb\\b|water ?board|water ?supply|metro ?water|\\bhmwssb\\b|\\bcmwssb\\b|water ?works|\\bsewage\\b",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 78,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.housing_utilities.gas",
+      "name": "Utilities — gas (piped & LPG)",
+      "pattern": "(?i)\\bigl\\b|indraprastha ?gas|mahanagar ?gas|\\bmgl\\b|gujarat ?gas|adani ?gas|think ?gas|\\bhpgas\\b|hp ?gas|\\bindane\\b|bharat ?gas|bharatgas|\\blpg\\b|gas ?agency|\\bcng\\b|piped ?gas",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 78,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.income_rental",
+      "name": "Rental income",
+      "pattern": "(?i)\\brent|houserent|rentmain",
+      "matchType": "regex",
+      "categoryKey": "income_rental",
+      "priority": 80,
+      "activityType": "DEPOSIT"
+    },
+    {
+      "key": "in.savings_investments",
+      "name": "Investments — funding & purchases",
+      "pattern": "(?i)\\bmfu\\b|mutual ?fund|\\bmf\\b ?(?:invest|in ?purchase)|\\bzerodha\\b|\\bgroww\\b|\\bkite\\b|\\bupstox\\b|\\bemaar\\b|investment|\\bsip\\b",
+      "matchType": "regex",
+      "categoryKey": "savings_investments",
+      "priority": 76,
+      "activityType": "TRANSFER_OUT"
+    },
+    {
+      "key": "in.other.cc_autopay",
+      "name": "Household — credit-card autopay",
+      "pattern": "(?i)autopay|auto ?debit ?card|auto ?debit ?cc",
+      "matchType": "regex",
+      "categoryKey": "other_expense",
+      "priority": 74,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.income_investment",
+      "name": "Investment credits (IPO/maturity)",
+      "pattern": "(?i)\\bipo\\b|invest(?:ment)? ?(?:payout|refund|proceed)|maturity ?(?:value|proceeds)|redemption ?proceeds",
+      "matchType": "regex",
+      "categoryKey": "income_investment",
+      "priority": 80,
+      "activityType": "DEPOSIT"
+    },
+    {
+      "key": "in.housing_utilities.electricity.south",
+      "name": "Utilities — electricity boards & discoms",
+      "pattern": "(?i)\\bbescom\\b|\\bmescom\\b|\\bgescom\\b|\\bhescom\\b|\\bcescom\\b|\\bcesc\\b|\\bchamundeshwari\\b|\\btangedco\\b|\\btneb\\b|\\bapdcl\\b|\\bhpsebl\\b|\\b(?:ts|tg|ap)[sn]pdcl\\b|\\bapepdcl\\b|\\bapspdcl\\b|\\bkseb\\b|\\bjpdcl\\b|\\bkpdcl\\b|\\bmepdcl\\b|\\btsecl\\b|\\bmsp?dcl\\b|\\btpcodl\\b|\\btpwodl\\b|\\btpnodl\\b|\\btpsodl\\b|\\bcesu\\b|\\boptcl\\b",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 78,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.housing_utilities.electricity.westeast",
+      "name": "Utilities — electricity boards & discoms",
+      "pattern": "(?i)\\bmsedcl\\b|\\bmahadiscom\\b|\\bmahavitaran\\b|\\btorrent\\b|adani ?(?:elect|power|energy)|tata ?power|\\bguvnl\\b|\\bdgvcl\\b|\\bmgvcl\\b|\\bpgvcl\\b|\\bugvcl\\b|\\bmppkvvcl\\b|\\bpaschim ?kshetra\\b|\\bpoorv ?kshetra\\b|\\bmadhya ?kshetra\\b|\\bndpl\\b|\\bcspdcl\\b|\\bnbpdcl\\b|\\bsbpdcl\\b|\\bjbvnl\\b|\\bjharkhand ?bijli\\b",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 78,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "in.housing_utilities.electricity.generic",
+      "name": "Utilities — electricity (generic)",
+      "pattern": "(?i)\\belectricity\\b|\\bpower\\b|\\bvidyut\\b|\\bvitaran\\b|\\bbijli\\b",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 74,
+      "activityType": "WITHDRAWAL"
+    }
+  ]
+}

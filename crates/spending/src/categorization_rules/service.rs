@@ -258,6 +258,13 @@ impl CategorizationRulesService {
         let mut without_target = 0;
         let mut writes: Vec<NewActivityTaxonomyAssignment> = Vec::with_capacity(activities.len());
         for row in &activities {
+            // Taxonomy-less rows (paired transfers and other neutral flows) can
+            // never carry a category in any cash-flow taxonomy. Consulting
+            // rules for them would only manufacture a permanent, unfixable
+            // "incompatible" count on every rerun, so skip them before matching.
+            if row.cash_flow_bucket.taxonomy_id().is_none() {
+                continue;
+            }
             let a = &row.activity;
             let notes_raw = a.notes.as_deref().unwrap_or("");
             let notes_upper = notes_raw.to_uppercase();
@@ -270,16 +277,15 @@ impl CategorizationRulesService {
                 &a.account_id,
                 a.amount.map(|d| d.abs()),
             ) else {
-                if match_compiled(
+                let fallback = match_compiled(
                     &compiled,
                     &notes_upper,
                     notes_raw,
                     a.effective_type(),
                     &a.account_id,
                     a.amount.map(|d| d.abs()),
-                )
-                .is_some()
-                {
+                );
+                if let Some(fallback_match) = fallback {
                     matched_count += 1;
                     // A mismatch only explains rows it leaves uncategorized; once
                     // the row has a category in its own taxonomy, it is settled.
@@ -291,6 +297,14 @@ impl CategorizationRulesService {
                         .chain(row.splits.iter().map(|split| split.taxonomy_id.as_str()))
                         .any(|taxonomy_id| Some(taxonomy_id) == own_taxonomy);
                     if !categorized {
+                        // Activity ids and rule ids only — never notes or amounts.
+                        log::warn!(
+                            "Categorization rule '{}' matched activity {} whose cash-flow \
+                             taxonomy '{}' it does not target; left uncategorized",
+                            fallback_match.rule.id,
+                            a.id,
+                            own_taxonomy.unwrap_or("(none)")
+                        );
                         incompatible += 1;
                     }
                 }
@@ -1309,6 +1323,55 @@ mod tests {
         assert_eq!(writes.len(), 1);
         assert_eq!(writes[0].activity_id, "linked");
         assert_eq!(writes[0].taxonomy_id, "savings_categories");
+    }
+
+    #[tokio::test]
+    async fn paired_transfer_legs_are_skipped_instead_of_counted_incompatible() {
+        // Both legs of a within-spending transfer pair are loaded, so the group
+        // is neutral and no rule can ever categorize either leg. The rerun
+        // must skip them rather than report a permanent incompatible count.
+        let rules_repo = Arc::new(MockRulesRepo {
+            rules: Mutex::new(vec![mk_rule(
+                "investments",
+                "INVESTMENT",
+                "savings_categories",
+                "cat_savings_investments",
+                10,
+            )]),
+        });
+        let assignment_repo = Arc::new(MockAssignmentRepo::default());
+        let mut out = mk_activity("out", "acct1", "NEFT Xfer for Investment");
+        out.activity_type = "TRANSFER_OUT".to_string();
+        out.source_group_id = Some("own-bank-move".to_string());
+        let mut inbound = out.clone();
+        inbound.id = "inbound".to_string();
+        inbound.activity_type = "TRANSFER_IN".to_string();
+        let mut unpaired = mk_activity("unpaired", "acct1", "Xfer for Investment MFU PURCHASE");
+        unpaired.activity_type = "TRANSFER_OUT".to_string();
+        // The counterpart leg is outside the spending scope, so this leg alone
+        // is a savings flow and the savings-category rule applies to it.
+        unpaired.source_group_id = Some("broker-funding".to_string());
+        let activity_repo = Arc::new(MockActivityRepo {
+            activities: vec![out, inbound, unpaired],
+            assignments: vec![],
+        });
+        let svc = CategorizationRulesService::new(
+            rules_repo,
+            activity_repo,
+            Arc::new(ActivityTaxonomyAssignmentService::new(
+                assignment_repo.clone(),
+            )),
+        );
+
+        let summary = svc
+            .rerun_detailed(&["acct1".to_string()], true)
+            .await
+            .unwrap();
+        assert_eq!(summary.matched, 1);
+        assert_eq!(summary.decisions.incompatible, 0);
+        let writes = assignment_repo.writes.lock().unwrap();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].activity_id, "unpaired");
     }
 
     #[tokio::test]

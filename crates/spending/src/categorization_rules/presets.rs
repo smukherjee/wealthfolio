@@ -92,6 +92,7 @@ const PRESET_JSONS: &[(&str, &str)] = &[
     ("us", include_str!("../../seeds/presets/us.json")),
     ("ca", include_str!("../../seeds/presets/ca.json")),
     ("gb", include_str!("../../seeds/presets/gb.json")),
+    ("in", include_str!("../../seeds/presets/in.json")),
     ("es", include_str!("../../seeds/presets/es.json")),
     ("de", include_str!("../../seeds/presets/de.json")),
     ("fr", include_str!("../../seeds/presets/fr.json")),
@@ -492,7 +493,7 @@ mod tests {
     #[test]
     fn bundled_presets_have_unique_keys_and_valid_regexes() {
         for preset_id in [
-            "us", "ca", "gb", "es", "de", "fr", "nl", "au", "nz", "se", "it",
+            "us", "ca", "gb", "in", "es", "de", "fr", "nl", "au", "nz", "se", "it",
         ] {
             let preset = load_preset(preset_id).expect("preset should load");
             assert_eq!(preset.preset_id, preset_id);
@@ -535,6 +536,14 @@ mod tests {
                                 preset.preset_id, rule.key, err
                             )
                         });
+                    assert!(
+                        rule.pattern.len() <= crate::categorization_rules::MAX_REGEX_PATTERN_LEN,
+                        "preset {} rule {} pattern is {} bytes; import rejects > {}",
+                        preset.preset_id,
+                        rule.key,
+                        rule.pattern.len(),
+                        crate::categorization_rules::MAX_REGEX_PATTERN_LEN
+                    );
                 }
             }
         }
@@ -583,5 +592,130 @@ mod tests {
             match_swedish_preset("UL, REGION UPPSALA"),
             Some("transport_public".to_string())
         );
+    }
+
+    fn match_indian_preset(notes: &str) -> Option<String> {
+        match_preset("in", notes)
+    }
+
+    #[test]
+    fn indian_merchants_match_specific_categories() {
+        for (notes, category) in [
+            ("UPI/SWIGGY/1234567890", "food_delivery"),
+            ("UPI/P2M/306416703158/BLINKIT/PAYTM PAY/", "groceries"),
+            ("UPI/ZEPTO MARKETPLACE PR/HDFC BANK/", "groceries"),
+            ("UPI/HUNGERBOX/PAYTM-5220507129", "food_restaurants"),
+            ("UPI/DMRC/1234/DELHI METRO RAIL", "transport_public"),
+            (
+                "UPI/P2M/1234/JIO PREPAID RECHARGE/PAYTM PAY/",
+                "bills_phone",
+            ),
+            (
+                "UPI/P2M/2345/UTTAR PRADESH POWER CORP/UPPCL/",
+                "housing_utilities",
+            ),
+            ("UPI/PHARMEASY/HDFC BANK/", "health_pharmacy"),
+            ("NETFLIX.COM SUBSCRIPTION", "bills_subscriptions"),
+            ("UPI/AMAZON PAY INDIA", "shopping_online"),
+            ("MYGATE SOCIETY MAINTENANCE", "housing_maintenance"),
+            ("ACT FIBERNET BILL PAY", "bills_internet"),
+            // income-scope rules carry activityType DEPOSIT, so a
+            // rent-remarked withdrawal falls through to housing_rent.
+            ("LKR RENT 000602A", "housing_rent"),
+            (
+                "UPI/P2M/326221912722/BLU SMART MOBILITY PR/",
+                "transport_rideshare",
+            ),
+            // ATM cash and salons are treated as the household-cash expense bucket
+            ("ATM CASH WDL 1500", "other_expense"),
+            ("GLOW SALOON AND SPA", "other_expense"),
+            // credit-card autopay is household generic expense
+            ("CC 0XXX1234 AUTOPAY S TXN", "other_expense"),
+            ("ATD/AUTO DEBIT CC0XX1234 CREDIT CARD BILL", "other_expense"),
+            // Indian utility companies: discoms, water boards, gas utilities
+            ("BSES RAJDHANI POWER LTD", "housing_utilities"),
+            ("UPI/DJB/DELHI JAL BOARD", "housing_utilities"),
+            ("UPI/P2M/1234/IGL GAS/NDD/", "housing_utilities"),
+            ("TANGEDCO ONLINE PAYMENT", "housing_utilities"),
+            // telecom PSUs categorize as phone bills
+            ("MTNL MUMBAI PHONE BILL", "bills_phone"),
+            // fees beat the broader household-cash rule by priority
+            ("ATM FEE 24.00", "fees_atm"),
+        ] {
+            assert_eq!(
+                match_indian_preset(notes).as_deref(),
+                Some(category),
+                "{notes}"
+            );
+        }
+    }
+
+    #[test]
+    fn indian_income_credits_match_income_categories() {
+        for (notes, category) in [
+            ("SALARY - EMPLOYER PVT LTD", "income_salary"),
+            (
+                "922010040809636:Int.Pd:01-10-2022 to 31-12-2022",
+                "income_interest",
+            ),
+            (
+                "ACH-CR-HINDUSTANAERONAUTICS-NACH Investment Income:Dividends",
+                "income_dividends",
+            ),
+            ("ITNS 123 PROVISIONAL REFUND", "income_tax_refund"),
+            (
+                "BIL/INFT/000437877633/Rent July/ Miscellaneous",
+                "income_rental",
+            ),
+            (
+                "MMT/IMPS/506417577938/houserentpaymen/DREAMPLUGP/A",
+                "income_rental",
+            ),
+            (
+                "UPI/P2A/617509439116/NIKHIL S/SBIN/Rentmain/",
+                "income_rental",
+            ),
+            ("RTGS-IPOSR0-AJANTA ROY-0-IPO REFUND", "income_investment"),
+        ] {
+            assert_eq!(
+                match_preset_as("in", notes, "DEPOSIT").as_deref(),
+                Some(category),
+                "{notes}"
+            );
+        }
+    }
+
+    #[test]
+    fn indian_investment_legs_match_only_transfer_rows() {
+        // The savings-scope rule carries activityType TRANSFER_OUT; the engine's
+        // taxonomy gating keeps it off raw withdrawal/deposit rows entirely.
+        assert_eq!(
+            match_preset_as("in", "NEFT/MFU PURCHASE/0001234", "TRANSFER_OUT").as_deref(),
+            Some("savings_investments")
+        );
+        assert_eq!(
+            match_preset_as("in", "CHQ PAID MICR CTS NE EMAAR", "TRANSFER_OUT").as_deref(),
+            Some("savings_investments")
+        );
+        // the same notes on raw withdrawals/deposits stay unmatched by design
+        assert_eq!(match_indian_preset("CHQ PAID MICR CTS NE EMAAR"), None);
+        assert_eq!(match_indian_preset("NEFT/MFU PURCHASE/0001234"), None);
+        assert_eq!(match_indian_preset("RTGS/ICICR0/YESB INVESTMENT"), None);
+    }
+
+    #[test]
+    fn indian_wallet_and_person_transactions_need_explicit_merchants() {
+        for notes in [
+            "UPI/PAYTM-5220507129", // wallet rail: no merchant token
+            "UPI/RUCHIKA/VYAPAR",   // personal payee — handled by user rules
+            "IMPS/P2A/234811477614/SOMEONEELSE/HDFCBANK/",
+            "TRANSACTION 123",
+            "UPI/NPCIBHIMOK",
+            // 'rent' inside longer words must not count as rental income
+            "CURRENT BALANCE INQUIRY",
+            "OPENING BALANCE ENTRY",
+        ] {
+            assert_eq!(match_indian_preset(notes), None, "{notes}");
+        }
     }
 }

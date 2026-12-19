@@ -15791,6 +15791,114 @@ pub(crate) mod tests {
         );
     }
 
+    /// A bank whose narration code is long cuts the UTR deeper: the full
+    /// `HDFCR52026091458235580` shows as `HDFCR5202609`, leaving 7 digits,
+    /// under the 8-digit extraction floor. The cut word still matches the
+    /// whole UTR as the same reference, and an unrelated same-day transfer
+    /// of the same amount keeps its differing-reference warning.
+    #[tokio::test]
+    async fn match_candidates_match_a_reference_cut_deep_to_its_bank_code() {
+        let day = "2024-11-04T00:00:00Z";
+        let (service, _, _) = review_service(vec![
+            noted_leg(
+                "dep-icici",
+                "acc-b",
+                "DEPOSIT",
+                day,
+                dec!(200000),
+                "RTGS-HDFCR52026091458235580-SUJOY MUKHERJEE-00271000112130 - HDFC0000240",
+            ),
+            noted_leg(
+                "wd-hdfc",
+                "acc-a",
+                "WITHDRAWAL",
+                day,
+                dec!(200000),
+                "HDFCR5202609 RTGS DR-ICIC0000029-SUJOY ICICI TXN TIME 07:55:08",
+            ),
+            noted_leg(
+                "wd-other",
+                "acc-c",
+                "WITHDRAWAL",
+                day,
+                dec!(200000),
+                "MMT/IMPS/401821789804/other payee",
+            ),
+        ]);
+
+        let candidates = service
+            .find_transfer_match_candidates(TransferMatchCandidateRequest {
+                activity_id: "dep-icici".to_string(),
+                window_days: None,
+                limit: None,
+                include_cash_flows: true,
+            })
+            .expect("candidates");
+        assert_eq!(candidates[0].activity.id, "wd-hdfc");
+        assert!(candidates[0]
+            .reason_codes
+            .contains(&TransferMatchReason::SameReference));
+        assert_eq!(
+            candidates[1].warning_codes,
+            vec![TransferMatchWarning::ReferencesDiffer]
+        );
+    }
+
+    /// An ATM cash withdrawal has no other side in any account, so the
+    /// candidate search never offers it, however well the amounts line up.
+    #[tokio::test]
+    async fn match_candidates_leave_out_atm_cash_withdrawals() {
+        let day = "2024-11-04T00:00:00Z";
+        let (service, _, _) = review_service(vec![
+            noted_leg(
+                "dep-source",
+                "acc-b",
+                "DEPOSIT",
+                day,
+                dec!(10000),
+                "UPI/Payment received/OKICICI",
+            ),
+            noted_leg(
+                "wd-atm",
+                "acc-a",
+                "WITHDRAWAL",
+                day,
+                dec!(10000),
+                "NFS/CASH WDL/621419018342/S1AWLI02/DELHI",
+            ),
+            noted_leg(
+                "wd-neft",
+                "acc-a",
+                "WITHDRAWAL",
+                day,
+                dec!(10000),
+                "NEFT/IN12630562295309/SUJOY MUKHERJEE",
+            ),
+        ]);
+
+        let candidates = service
+            .find_transfer_match_candidates(TransferMatchCandidateRequest {
+                activity_id: "dep-source".to_string(),
+                window_days: None,
+                limit: None,
+                include_cash_flows: true,
+            })
+            .expect("candidates");
+        let ids: Vec<&str> = candidates
+            .iter()
+            .map(|candidate| candidate.activity.id.as_str())
+            .collect();
+        assert!(!ids.contains(&"wd-atm"));
+        assert!(ids.contains(&"wd-neft"));
+
+        // The review page also lists the row as a side waiting for a
+        // counterpart, so the scan leaves ATM withdrawals out as sources.
+        let review = service.review_transfer_matches().await.expect("review");
+        assert!(!cash_flow_rows(&review)
+            .iter()
+            .any(|(source_id, _)| *source_id == "wd-atm"));
+    }
+
     /// A deposit already offered as a transfer's other side, or already in a
     /// pair, is not offered again for a withdrawal.
     #[tokio::test]
