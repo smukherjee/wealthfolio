@@ -16,6 +16,7 @@ mod suggestions;
 #[cfg(test)]
 pub(crate) mod testing;
 mod traits;
+mod upi;
 
 pub use activity_payees::{ActivityPayees, NO_PAYEE_FILTER};
 pub use directory::PayeeDirectory;
