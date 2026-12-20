@@ -49,9 +49,14 @@ const OWNERSHIP_POLL: Duration = Duration::from_millis(50);
 ///
 /// Read only when the database file is missing, to decide how to create the
 /// replacement. Nothing infers the *current* state from it: that is always
-/// resolved by probing the file.
-fn encryption_marker(db_path: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{db_path}.encrypted"))
+/// resolved by probing the file. A custom database keeps its marker with the
+/// profile's app data instead of writing beside the user's file.
+fn encryption_marker(paths: &ProfilePaths) -> std::path::PathBuf {
+    if paths.database_is_custom {
+        paths.root.join("database.encrypted")
+    } else {
+        std::path::PathBuf::from(format!("{}.encrypted", paths.database.display()))
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -217,6 +222,8 @@ pub struct DatabaseRuntime {
     pub connect_transition: Arc<tokio::sync::RwLock<()>>,
     pub secret_store: Arc<dyn SecretStore>,
     db_path: String,
+    database_is_custom: bool,
+    encryption_marker: std::path::PathBuf,
     suspended: AtomicBool,
     startup_error: Mutex<Option<String>>,
     pub backup_imports: db::imports::PendingImports,
@@ -244,6 +251,7 @@ impl DatabaseRuntime {
             ProfilePaths {
                 root: app_data_dir.into(),
                 database,
+                database_is_custom: false,
             },
             shared_secret_store(crate::data_dir::PRODUCTION_APP_IDENTIFIER),
             Arc::default(),
@@ -256,12 +264,16 @@ impl DatabaseRuntime {
         secret_store: Arc<dyn SecretStore>,
         sync_state: Arc<ProfileSyncState>,
     ) -> Self {
+        let db_path = paths.database.to_string_lossy().into_owned();
+        let marker = encryption_marker(&paths);
         Self {
             sync_state,
             profile_registry: None,
             connect_transition: Arc::new(tokio::sync::RwLock::new(())),
             profile_id,
-            db_path: paths.database.to_string_lossy().into_owned(),
+            db_path,
+            database_is_custom: paths.database_is_custom,
+            encryption_marker: marker,
             suspended: AtomicBool::new(false),
             secret_store: secret_store.clone(),
             startup_error: Mutex::new(None),
@@ -280,6 +292,10 @@ impl DatabaseRuntime {
 
     pub fn database_path(&self) -> &str {
         &self.db_path
+    }
+
+    pub fn database_is_custom(&self) -> bool {
+        self.database_is_custom
     }
 
     fn check_available(&self) -> std::result::Result<(), DatabaseUnavailable> {
@@ -393,7 +409,7 @@ impl DatabaseRuntime {
         let recovery_encrypted = can_recover.then(|| {
             db::recovery::requires_encryption(
                 std::path::Path::new(&path),
-                encryption_marker(&path).exists(),
+                self.encryption_marker.exists(),
             )
         });
         Ok(DatabaseStartupStatus {
@@ -538,6 +554,16 @@ impl DatabaseRuntime {
                 ));
             }
         }
+        // A database the user placed elsewhere is never recreated. Creating a new
+        // empty file at a missing custom path would look like data loss. Ownership
+        // is already held so the recovery UI can still restore a backup here.
+        if self.database_is_custom
+            && !std::fs::metadata(&db_path).is_ok_and(|metadata| metadata.len() > 0)
+        {
+            return Err(format!(
+                "PROFILE_DATABASE_MISSING: The database file at {db_path} is missing. Move it back or choose another location."
+            ));
+        }
 
         // Ownership is already held and workers have not started, so abandoned
         // snapshots can be cleared without deleting an in-flight operation's files.
@@ -553,7 +579,7 @@ impl DatabaseRuntime {
         // Unless the user already opted in — a database that has gone missing
         // must not come back plaintext underneath them. The policy applies to
         // nothing else: an existing file is always resolved by probing.
-        let policy = if encryption_marker(&db_path).exists() {
+        let policy = if self.encryption_marker.exists() {
             EncryptionPolicy::Encrypted
         } else {
             EncryptionPolicy::Plaintext
@@ -733,7 +759,7 @@ impl DatabaseRuntime {
     /// state on every open, so a marker that disagrees with the file corrects
     /// itself rather than compounding.
     fn record_encryption_state(&self, access: &DbAccess) {
-        let marker = encryption_marker(&self.db_path.clone());
+        let marker = self.encryption_marker.clone();
         let result = if access.is_encrypted() {
             std::fs::write(&marker, b"")
         } else {
@@ -1090,7 +1116,7 @@ impl DatabaseRuntime {
             }
             let candidate = runtime.backup_imports.take(id, "native").map_err(|e| e.to_string())?;
             let path = runtime.db_path.clone();
-            let encrypted = db::recovery::requires_encryption(std::path::Path::new(&path), encryption_marker(&path).exists());
+            let encrypted = db::recovery::requires_encryption(std::path::Path::new(&path), runtime.encryption_marker.exists());
             let key = if encrypted {
                 Some(Arc::new(runtime.key_provider.create().map_err(|e| e.to_string())?))
             } else { None };
@@ -1362,7 +1388,7 @@ mod tests {
         *runtime.owner.lock().unwrap() = Some(Arc::new(DatabaseOwner::acquire(&path).unwrap()));
         assert!(runtime.startup_status().can_recover);
         assert_eq!(runtime.startup_status().recovery_encrypted, Some(false));
-        std::fs::write(encryption_marker(&path), b"").unwrap();
+        std::fs::write(&runtime.encryption_marker, b"").unwrap();
         assert_eq!(runtime.startup_status().recovery_encrypted, Some(true));
         let lease = runtime.import_lease().unwrap();
         assert!(runtime.has_outstanding_jobs().unwrap());

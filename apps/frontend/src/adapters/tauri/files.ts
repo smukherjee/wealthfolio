@@ -172,6 +172,15 @@ export const openDatabaseFileDialog = async (): Promise<string | null> => {
   return typeof result === "string" ? result : null;
 };
 
+/** Chooses a database destination without creating or writing the file. */
+export const pickDatabaseDestination = async (defaultPath?: string): Promise<string | null> => {
+  const result = await save({
+    defaultPath: defaultPath || undefined,
+    filters: [{ name: "SQLite database", extensions: ["db", "sqlite", "sqlite3"] }],
+  });
+  return typeof result === "string" ? result : null;
+};
+
 export const openFileSaveDialog = async (
   fileContent: string | Blob | Uint8Array,
   fileName: string,

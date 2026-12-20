@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { profileChangesChannel } from "./api";
@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   admitted: vi.fn(() => true),
   reload: vi.fn(),
   listen: vi.fn(async () => async () => {}),
+  openDatabase: vi.fn(),
+  pickDestination: vi.fn(),
 }));
 vi.mock("@/lib/reload-application", () => ({ reloadApplication: mocks.reload }));
 vi.mock("@/adapters", () => ({
@@ -34,6 +36,8 @@ vi.mock("@/adapters", () => ({
   isTauri: true,
   getPlatform: async () => ({ is_desktop: true }),
   listenAddonRedirect: async () => async () => {},
+  openDatabaseFileDialog: mocks.openDatabase,
+  pickDatabaseDestination: mocks.pickDestination,
   logger: { error: vi.fn() },
 }));
 vi.mock("@tauri-apps/api/event", () => ({
@@ -1526,4 +1530,82 @@ it("does not send state requests when going offline or receiving an offline stre
   } finally {
     vi.restoreAllMocks();
   }
+});
+
+it("desktop startup preselects the last database without opening it", async () => {
+  mocks.isWeb = false;
+  const a = { id: "a", name: "Personal", avatarId: "clay-pebble-animated", lockEnabled: false };
+  const b = { id: "b", name: "Family", avatarId: "default", lockEnabled: false };
+  const state = { profiles: [a, b], session: null, starting: false, lastProfileId: "b" };
+  const session = { profileId: "b", scopeId: "scope" };
+  mocks.command.mockImplementation((command: string) =>
+    command === "unlock_profile" ? Promise.resolve(session) : Promise.resolve(state),
+  );
+  mount();
+  await screen.findByRole("heading", { name: "Who's using Wealthfolio?" });
+  expect(mocks.command).not.toHaveBeenCalledWith("unlock_profile", expect.anything());
+  fireEvent.click(await screen.findByRole("button", { name: "Continue with Family" }));
+  await waitFor(() =>
+    expect(mocks.command).toHaveBeenCalledWith("unlock_profile", {
+      profileId: "b",
+      proof: null,
+    }),
+  );
+});
+
+it("opens an existing database through the create form", async () => {
+  mocks.isWeb = false;
+  const empty = { profiles: [], session: null, starting: false, lastProfileId: null };
+  const created = { id: "c", name: "Other", avatarId: "default", lockEnabled: false };
+  mocks.openDatabase.mockResolvedValue("/tmp/other.db");
+  mocks.command.mockImplementation((command: string) => {
+    if (command === "check_database_location")
+      return Promise.resolve({ path: "/tmp/other.db", existingProfile: null, encrypted: false });
+    if (command === "create_profile") return Promise.resolve({ ...created, recoveryCode: null });
+    if (command === "unlock_profile") return Promise.resolve({ profileId: "c", scopeId: "scope" });
+    return Promise.resolve(empty);
+  });
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Open database file…" }));
+  expect(await screen.findByText("/tmp/other.db")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Other" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(mocks.command).toHaveBeenCalledWith("create_profile", {
+      name: "Other",
+      avatarId: "default",
+      password: null,
+      databasePath: "/tmp/other.db",
+      databaseMode: "existing",
+    }),
+  );
+});
+
+it("asks for proof before moving a protected profile's database", async () => {
+  mocks.isWeb = false;
+  const protectedProfile = { ...profile, lockEnabled: true };
+  const state = {
+    profiles: [protectedProfile],
+    session: { profileId: "a", scopeId: "scope" },
+    starting: false,
+    lastProfileId: "a",
+  };
+  mocks.command.mockImplementation((command: string) => {
+    if (command === "get_profile_database_location")
+      return Promise.resolve({ path: "/tmp/app.db", isManaged: false, exists: true });
+    return Promise.resolve(state);
+  });
+  mocks.pickDestination.mockResolvedValue("/tmp/new.db");
+  mount();
+  await screen.findByText("Private portfolio");
+  fireEvent.click(screen.getByRole("button", { name: "Profile menu for Personal" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Profile settings" }));
+  expect(await screen.findByText("/tmp/app.db")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Move database…" }));
+  expect(
+    await screen.findByRole("heading", { name: "Change database location" }),
+  ).toBeInTheDocument();
+  expect(
+    within(await screen.findByRole("dialog")).getByLabelText("Current password or recovery code"),
+  ).toBeInTheDocument();
 });

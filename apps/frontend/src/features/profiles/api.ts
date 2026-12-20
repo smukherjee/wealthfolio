@@ -36,6 +36,7 @@ const PROFILE_MUTATIONS = new Set([
   "unlock_profile",
   "lock_profile",
   "create_profile",
+  "change_profile_database",
   "delete_profile",
   "update_profile",
   "set_profile_password",
@@ -47,6 +48,7 @@ export interface ProfileSummary {
   avatarId: string;
   lockEnabled: boolean;
   isLegacy?: boolean;
+  hasCustomDatabase?: boolean;
   /** Prior Connect association, independent of the current sign-in session. */
   hasConnectBinding?: boolean;
 }
@@ -58,7 +60,24 @@ export interface ProfileState {
   startupError?: string | null;
   /** Why the only profile did not open at startup, until the next unlock. */
   autoOpenError?: string | null;
+  /** The profile opened most recently, used to preselect the startup chooser. */
+  lastProfileId?: string | null;
 }
+
+export interface DatabaseLocationCheck {
+  path: string;
+  existingProfile?: ProfileSummary | null;
+  encrypted?: boolean | null;
+}
+
+export interface ProfileDatabaseLocation {
+  path: string;
+  isManaged: boolean;
+  exists: boolean;
+}
+
+export type ProfileDatabaseMode = "move" | "useExisting" | "createNew";
+export type NewProfileDatabaseMode = "existing" | "new";
 // Without a sign-in, the server gives each request that has no browser cookie a
 // new browser id. Calls that overlap this document's first state read share it,
 // so they all get one id and the profile session opened for it. A read that

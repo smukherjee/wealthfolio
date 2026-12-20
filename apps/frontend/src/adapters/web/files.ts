@@ -27,6 +27,11 @@ export const openDatabaseFileDialog = (): Promise<string | null> => {
   return Promise.resolve(null);
 };
 
+export const pickDatabaseDestination = (): Promise<string | null> => {
+  // Not supported in web
+  return Promise.resolve(null);
+};
+
 /**
  * Open a file save dialog and save content.
  * Web implementation using download.

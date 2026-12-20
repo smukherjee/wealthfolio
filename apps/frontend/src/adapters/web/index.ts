@@ -474,6 +474,7 @@ export {
 export {
   openCsvFileDialog,
   openDatabaseFileDialog,
+  pickDatabaseDestination,
   openFileSaveDialog,
   openFolderDialog,
   saveAppDataFileViaPicker,

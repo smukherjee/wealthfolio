@@ -266,6 +266,7 @@ export {
   openCsvFileDialog,
   openFolderDialog,
   openDatabaseFileDialog,
+  pickDatabaseDestination,
   openFileSaveDialog,
   saveAppDataFileViaPicker,
   stagePickedDatabaseFileForRestore,

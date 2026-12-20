@@ -577,7 +577,7 @@ fn fsync_file(path: &Path) -> Result<()> {
 
 /// Unix directory sync makes the renamed entry durable. Other platforms retain
 /// their existing rename behavior; do not claim a Unix durability barrier there.
-fn fsync_parent_dir(path: &Path) -> Result<()> {
+pub(super) fn fsync_parent_dir(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         let dir = path

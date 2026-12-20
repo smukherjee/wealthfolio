@@ -135,7 +135,11 @@ fn validate_integrity(conn: &Connection, encrypted: bool, file_len: u64) -> anyh
     Ok(())
 }
 
-fn validate_database(conn: &Connection, encrypted: bool, file_len: u64) -> anyhow::Result<()> {
+pub(crate) fn validate_database(
+    conn: &Connection,
+    encrypted: bool,
+    file_len: u64,
+) -> anyhow::Result<()> {
     validate_integrity(conn, encrypted, file_len)?;
     for table in ["accounts", "activities", "__diesel_schema_migrations"] {
         let exists: bool = conn.query_row(

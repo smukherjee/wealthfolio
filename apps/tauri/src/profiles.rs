@@ -3,13 +3,18 @@ use crate::{
     context::ServiceContext, database::DatabaseRuntime, secret_store::shared_secret_store,
 };
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
-use wealthfolio_core::profiles::{ProfileError, ProfileRegistry, ProfileSession, ProfileSummary};
+use wealthfolio_core::profiles::{
+    DatabaseSelection, ProfileError, ProfileRegistry, ProfileSession, ProfileSummary,
+    DATABASE_KEY_SECRET,
+};
+use wealthfolio_storage_sqlite::db::{self, DbEncryptionKey};
 use wealthfolio_storage_sqlite::sync::ProfileSyncState;
 use zeroize::Zeroizing;
 
@@ -41,6 +46,7 @@ pub struct ProfileState {
     pub starting: bool,
     pub startup_error: Option<String>,
     pub auto_open_error: Option<String>,
+    pub last_profile_id: Option<Uuid>,
 }
 
 /// Construct each reopened runtime with the state retained by the profile lifecycle.
@@ -212,18 +218,25 @@ impl NativeProfiles {
 
     pub async fn startup(&self, handle: &AppHandle) -> Result<Option<Arc<ServiceContext>>, String> {
         let result = async {
-            let list = self.registry.list().map_err(|e| e.to_string())?;
-            if list.len() == 1 && !list[0].lock_enabled {
-                match self.unlock(handle, list[0].id, None).await {
-                    Ok(_) => return Ok(self.try_context()),
-                    Err(error) if error.starts_with("PROFILE_LOCKED") => return Ok(None),
-                    // Store it before startup ends so the chooser can show it.
-                    Err(error) => {
-                        log::error!("Failed to open the profile: {error}");
-                        *self.auto_open_error()? = Some(error);
+            // Desktop always asks which database to open. Mobile keeps the
+            // single-profile auto-open behavior its sandboxed flow expects.
+            #[cfg(mobile)]
+            {
+                let list = self.registry.list().map_err(|e| e.to_string())?;
+                if list.len() == 1 && !list[0].lock_enabled {
+                    match self.unlock(handle, list[0].id, None).await {
+                        Ok(_) => return Ok(self.try_context()),
+                        Err(error) if error.starts_with("PROFILE_LOCKED") => return Ok(None),
+                        // Store it before startup ends so the chooser can show it.
+                        Err(error) => {
+                            log::error!("Failed to open the profile: {error}");
+                            *self.auto_open_error()? = Some(error);
+                        }
                     }
                 }
             }
+            #[cfg(not(mobile))]
+            let _ = handle;
             Ok(None)
         }
         .await;
@@ -264,10 +277,13 @@ impl NativeProfiles {
             starting: self.starting.load(Ordering::SeqCst),
             startup_error: None,
             auto_open_error: self.auto_open_error()?.clone(),
+            last_profile_id: self.registry.last_profile_id().map_err(|e| e.to_string())?,
         })
     }
 
-    fn auto_open_error(&self) -> Result<std::sync::MutexGuard<'_, Option<String>>, String> {
+    pub(crate) fn auto_open_error(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, Option<String>>, String> {
         self.auto_open_error
             .lock()
             .map_err(|_| "Profile startup status is unavailable.".into())
@@ -326,6 +342,9 @@ impl NativeProfiles {
             .sessions
             .issue(NATIVE_OWNER, id, protected, runtime.generation())
             .map_err(|e| e.to_string())?;
+        if let Err(error) = self.registry.remember_last_profile(id) {
+            log::warn!("Failed to remember the last opened profile: {error}");
+        }
         runtime.backup_scheduler.wake();
         #[cfg(all(desktop, not(target_os = "macos")))]
         self.apply_profile_menu(|visible| crate::menu::set_menu_visibility(handle, visible));
@@ -586,7 +605,117 @@ fn profile_state<R: tauri::Runtime>(handle: &AppHandle<R>) -> Result<ProfileStat
         starting: error.is_none(),
         startup_error: error,
         auto_open_error: None,
+        last_profile_id: None,
     })
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseLocationCheck {
+    pub path: String,
+    pub existing_profile: Option<ProfileSummary>,
+    /// `None` when the file already belongs to a profile and its key is not
+    /// inspected here.
+    pub encrypted: Option<bool>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileDatabaseLocation {
+    pub path: String,
+    pub is_managed: bool,
+    pub exists: bool,
+}
+
+fn user_path(path: &str) -> PathBuf {
+    PathBuf::from(path.strip_prefix("file://").unwrap_or(path))
+}
+
+/// Give the renderer a stable code for each database-selection failure.
+fn database_error_code(message: &str) -> &'static str {
+    let message = message.to_ascii_lowercase();
+    if message.contains("backup package") {
+        "PROFILE_DATABASE_BACKUP"
+    } else if message.contains("appears to be encrypted")
+        || message.contains("this device's key did not open")
+        || message.contains("key verification failed")
+        || message.contains("no key is available")
+    {
+        "PROFILE_DATABASE_ENCRYPTED"
+    } else if message.contains("does not already contain")
+        || message.contains("already have a file")
+        || message.contains("already have database files")
+    {
+        "PROFILE_DATABASE_EXISTS"
+    } else if message.contains("belongs to another")
+        || message.contains("belongs to the profile")
+        || message.contains("same database file")
+    {
+        "PROFILE_DATABASE_IN_USE"
+    } else if message.contains("outside") || message.contains("data folders") {
+        "PROFILE_DATABASE_LOCATION"
+    } else if message.contains("does not exist")
+        || message.contains("no such file")
+        || message.contains("cannot be read")
+        || message.contains("missing")
+    {
+        "PROFILE_DATABASE_MISSING"
+    } else if message.contains("in use")
+        || message.contains("locked")
+        || message.contains("busy")
+        || message.contains("pending wal")
+    {
+        "PROFILE_DATABASE_BUSY"
+    } else {
+        "PROFILE_DATABASE_INVALID"
+    }
+}
+
+fn database_error(message: impl std::fmt::Display) -> String {
+    let message = message.to_string();
+    format!("{}: {message}", database_error_code(&message))
+}
+
+fn installation_database_key(
+    registry: &ProfileRegistry,
+) -> Result<(Option<String>, Option<Arc<DbEncryptionKey>>), String> {
+    let key_hex = registry
+        .installation_database_key_hex()
+        .map_err(database_error)?;
+    let key = key_hex
+        .as_deref()
+        .map(DbEncryptionKey::from_hex)
+        .transpose()
+        .map_err(database_error)?;
+    Ok((key_hex, key.map(Arc::new)))
+}
+
+/// Resolves an existing file that may be used as a profile database.
+fn inspect_selected_database(
+    registry: &ProfileRegistry,
+    path: PathBuf,
+) -> Result<(PathBuf, Option<String>), String> {
+    match registry
+        .resolve_database_selection(&path)
+        .map_err(database_error)?
+    {
+        DatabaseSelection::Existing(profile) => Err(format!(
+            "PROFILE_DATABASE_IN_USE: This database belongs to the profile '{}'.",
+            profile.name
+        )),
+        DatabaseSelection::Custom(canonical) => {
+            // A plaintext database needs no key, so do not touch the keychain first.
+            match db::inspect_existing_database(&canonical, None) {
+                Ok(_) => Ok((canonical, None)),
+                Err(_) => {
+                    let (key_hex, key) = installation_database_key(registry)?;
+                    let inspection =
+                        db::inspect_existing_database(&canonical, key).map_err(database_error)?;
+                    Ok((canonical, inspection.encrypted.then_some(key_hex).flatten()))
+                }
+            }
+        }
+    }
 }
 
 #[tauri::command]
@@ -595,19 +724,319 @@ pub async fn create_profile(
     name: String,
     avatar_id: String,
     password: Option<String>,
+    database_path: Option<String>,
+    database_mode: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let registry = state.registry.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let password = password.map(Zeroizing::new);
-        let (profile, recovery_code) = registry
-            .create_with_password(&name, &avatar_id, password.as_deref().map(String::as_str))
-            .map_err(|e| e.to_string())?;
+        let selected = database_path.filter(|path| !path.trim().is_empty());
+        let (database, database_key_hex, created_new) = match (selected, database_mode.as_deref()) {
+            (None, _) => (None, None, None),
+            (Some(path), Some("existing")) => {
+                let (path, key_hex) = inspect_selected_database(&registry, user_path(&path))?;
+                (Some(path), key_hex, None)
+            }
+            (Some(path), Some("new")) => {
+                let destination = registry
+                    .resolve_new_database_path(&user_path(&path))
+                    .map_err(database_error)?;
+                db::create_database_at(&destination, None).map_err(database_error)?;
+                (Some(destination.clone()), None, Some(destination))
+            }
+            (Some(_), Some(other)) => {
+                return Err(format!(
+                    "PROFILE_DATABASE_INVALID: Unknown database mode '{other}'."
+                ));
+            }
+            (Some(_), None) => {
+                return Err(
+                    "PROFILE_DATABASE_INVALID: Choose how to use the database file.".into(),
+                );
+            }
+        };
+        let (profile, recovery_code) = match registry.create_with_database(
+            &name,
+            &avatar_id,
+            password.as_deref().map(String::as_str),
+            database,
+            database_key_hex.as_deref(),
+        ) {
+            Ok(result) => result,
+            Err(error) => {
+                if let Some(destination) = created_new {
+                    let _ = db::delete_database_files(&destination);
+                }
+                return Err(database_error(error));
+            }
+        };
         let mut result = serde_json::to_value(profile).map_err(|e| e.to_string())?;
         result["recoveryCode"] = serde_json::json!(recovery_code);
         Ok(result)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn check_database_location(
+    state: tauri::State<'_, NativeProfiles>,
+    path: String,
+) -> Result<DatabaseLocationCheck, String> {
+    let registry = state.registry.clone();
+    let path = user_path(&path);
+    tauri::async_runtime::spawn_blocking(move || {
+        match registry
+            .resolve_database_selection(&path)
+            .map_err(database_error)?
+        {
+            DatabaseSelection::Existing(profile) => Ok(DatabaseLocationCheck {
+                path: path.to_string_lossy().into_owned(),
+                existing_profile: Some(profile),
+                encrypted: None,
+            }),
+            DatabaseSelection::Custom(canonical) => {
+                // A plaintext database needs no key, so do not touch the keychain first.
+                let inspection = match db::inspect_existing_database(&canonical, None) {
+                    Ok(inspection) => inspection,
+                    Err(_) => {
+                        let (_, key) = installation_database_key(&registry)?;
+                        db::inspect_existing_database(&canonical, key).map_err(database_error)?
+                    }
+                };
+                Ok(DatabaseLocationCheck {
+                    path: canonical.to_string_lossy().into_owned(),
+                    existing_profile: None,
+                    encrypted: Some(inspection.encrypted),
+                })
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn get_profile_database_location(profile: ProfileAccess) -> ProfileDatabaseLocation {
+    let path = profile.database_path().to_string();
+    ProfileDatabaseLocation {
+        exists: Path::new(&path).exists(),
+        path,
+        is_managed: !profile.database_is_custom(),
+    }
+}
+
+#[tauri::command]
+pub async fn change_profile_database(
+    handle: AppHandle,
+    state: tauri::State<'_, NativeProfiles>,
+    profile: ProfileAccess,
+    mode: String,
+    path: String,
+    proof: Option<String>,
+) -> Result<(), String> {
+    #[derive(Clone, Copy)]
+    enum Mode {
+        Move,
+        UseExisting,
+        CreateNew,
+    }
+
+    let mode = match mode.as_str() {
+        "move" => Mode::Move,
+        "useExisting" => Mode::UseExisting,
+        "createNew" => Mode::CreateNew,
+        other => {
+            return Err(format!(
+                "PROFILE_DATABASE_INVALID: Unknown database mode '{other}'."
+            ));
+        }
+    };
+
+    let profile_id = profile.profile_id;
+    let source_is_custom = profile.database_is_custom();
+    let lock_epoch = state.lock_epoch.load(Ordering::SeqCst);
+    let source = {
+        // Keep the DbAccess after the lease drops so teardown can prove ownership.
+        let access = profile.access().map_err(|e| e.to_string())?;
+        (*access).clone()
+    };
+    let source_path = PathBuf::from(source.path());
+    let source_key = source.key().cloned();
+    let source_key_hex = source_key.as_ref().map(|key| key.as_hex().to_string());
+    let registry = state.registry.clone();
+    let profile_is_legacy = registry
+        .profile(profile_id)
+        .map(|profile| profile.legacy_database.is_some())
+        .unwrap_or(false);
+
+    let proof = proof.map(Zeroizing::new);
+    let verify_registry = registry.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        verify_registry.verify(profile_id, proof.as_deref().map(String::as_str))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    let requested = user_path(&path);
+    let destination = match mode {
+        Mode::Move => {
+            let destination = registry
+                .resolve_new_database_path(&requested)
+                .map_err(database_error)?;
+            db::require_database_copy_space(&source_path, &destination).map_err(database_error)?;
+            destination
+        }
+        Mode::UseExisting => {
+            match registry
+                .resolve_database_selection(&requested)
+                .map_err(database_error)?
+            {
+                DatabaseSelection::Existing(existing) if existing.id == profile_id => {
+                    return Ok(());
+                }
+                DatabaseSelection::Existing(existing) => {
+                    return Err(format!(
+                        "PROFILE_DATABASE_IN_USE: This database belongs to the profile '{}'.",
+                        existing.name
+                    ));
+                }
+                DatabaseSelection::Custom(canonical) => canonical,
+            }
+        }
+        Mode::CreateNew => registry
+            .resolve_new_database_path(&requested)
+            .map_err(database_error)?,
+    };
+
+    // Inspect an existing destination before stopping the live database.
+    let destination_key_hex = match mode {
+        Mode::UseExisting => {
+            let opened_with_profile_key = match source_key.as_ref() {
+                Some(key) => db::inspect_existing_database(&destination, Some(key.clone())).ok(),
+                None => None,
+            };
+            let (inspection, used_installation_key, installation_key_hex) =
+                match opened_with_profile_key {
+                    Some(inspection) => (inspection, false, None),
+                    None => match db::inspect_existing_database(&destination, None) {
+                        Ok(inspection) => (inspection, false, None),
+                        Err(_) => {
+                            let (key_hex, key) = installation_database_key(&registry)?;
+                            (
+                                db::inspect_existing_database(&destination, key)
+                                    .map_err(database_error)?,
+                                true,
+                                key_hex,
+                            )
+                        }
+                    },
+                };
+            if inspection.encrypted && used_installation_key {
+                let key_hex = installation_key_hex.ok_or_else(|| {
+                    "PROFILE_DATABASE_ENCRYPTED: This database needs its original installation key."
+                        .to_string()
+                })?;
+                if let Some(source_hex) = source_key_hex.as_deref() {
+                    if source_hex != key_hex {
+                        return Err(
+                            "PROFILE_DATABASE_ENCRYPTED: This database uses a different encryption key. Switch to the profile that owns it, or restore a backup."
+                                .into(),
+                        );
+                    }
+                }
+                Some(key_hex)
+            } else {
+                None
+            }
+        }
+        Mode::Move | Mode::CreateNew => None,
+    };
+
+    state.lock(&handle).await?;
+    // Hold the profile lifecycle lock across the file operation so a queued
+    // unlock cannot reopen the old database while it is being moved.
+    let _transition = state.lifecycle.lock().await;
+    if state.lock_epoch.load(Ordering::SeqCst) != lock_epoch.saturating_add(1) {
+        return Err(ProfileError::Stale.to_string());
+    }
+    if state.active()?.is_some() {
+        return Err("PROFILE_DATABASE_BUSY: Another profile operation started. Try again.".into());
+    }
+
+    let operation_registry = registry.clone();
+    let operation_destination = destination.clone();
+    let operation_source = source.clone();
+    let operation_source_path = source_path.clone();
+    let operation_source_key = source_key.clone();
+    let operation_destination_key_hex = destination_key_hex.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        match mode {
+            Mode::Move => {
+                db::copy_database_verified(
+                    &operation_source,
+                    &operation_destination,
+                    operation_source_key,
+                )
+                .map_err(database_error)?;
+                if let Err(error) = operation_registry
+                    .set_database_path(profile_id, Some(operation_destination.clone()))
+                {
+                    let _ = db::delete_database_files(&operation_destination);
+                    return Err(database_error(error));
+                }
+                if let Err(error) = db::delete_database_files(&operation_source_path) {
+                    log::warn!(
+                        "The previous database was left at {}: {error}",
+                        operation_source_path.display()
+                    );
+                }
+            }
+            Mode::UseExisting => {
+                if !profile_is_legacy {
+                    if let Some(key_hex) = operation_destination_key_hex.as_deref() {
+                        let profile = operation_registry
+                            .profile(profile_id)
+                            .map_err(|e| e.to_string())?;
+                        operation_registry
+                            .secret_store(&profile)
+                            .set_secret(DATABASE_KEY_SECRET, key_hex)
+                            .map_err(database_error)?;
+                    }
+                }
+                operation_registry
+                    .set_database_path(profile_id, Some(operation_destination.clone()))
+                    .map_err(database_error)?;
+            }
+            Mode::CreateNew => {
+                db::create_database_at(&operation_destination, operation_source_key)
+                    .map_err(database_error)?;
+                if let Err(error) = operation_registry
+                    .set_database_path(profile_id, Some(operation_destination.clone()))
+                {
+                    let _ = db::delete_database_files(&operation_destination);
+                    return Err(database_error(error));
+                }
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|result| result);
+
+    if result.is_ok() && !source_is_custom {
+        // The managed database's marker no longer describes this profile.
+        let _ = std::fs::remove_file(format!("{}.encrypted", source_path.display()));
+    }
+    if let Err(error) = &result {
+        if let Ok(mut slot) = state.auto_open_error() {
+            *slot = Some(error.clone());
+        }
+    }
+    let _ = handle.emit(PROFILE_CHANGED, ());
+    result
 }
 
 #[tauri::command]
@@ -1481,5 +1910,95 @@ mod sync_state_tests {
             assert!(profiles.active().unwrap().is_some());
             drop(transition);
         }
+    }
+
+    #[test]
+    fn profile_database_location_reports_a_chosen_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = Arc::new(
+            ProfileRegistry::open(
+                directory.path().to_path_buf(),
+                directory.path().join("app.db"),
+                Arc::new(Secrets::default()),
+            )
+            .unwrap(),
+        );
+        let chosen = directory.path().join("chosen.db");
+        std::fs::write(&chosen, b"database").unwrap();
+        let id = registry
+            .create_with_database(
+                "Custom",
+                wealthfolio_core::profiles::DEFAULT_PROFILE_AVATAR,
+                None,
+                Some(chosen.clone()),
+                None,
+            )
+            .unwrap()
+            .0
+            .id;
+        let runtime = Arc::new(profile_runtime(&registry, id, &mut HashMap::new()).unwrap());
+        let location = get_profile_database_location(ProfileAccess(runtime));
+        assert_eq!(Path::new(&location.path), chosen);
+        assert!(!location.is_managed);
+        assert!(location.exists);
+    }
+}
+
+#[cfg(test)]
+mod database_location_tests {
+    use super::*;
+
+    #[test]
+    fn database_error_codes_are_stable_for_the_renderer() {
+        let cases = [
+            (
+                "This is a Wealthfolio backup package.",
+                "PROFILE_DATABASE_BACKUP",
+            ),
+            (
+                "Cannot open database: the file appears to be encrypted.",
+                "PROFILE_DATABASE_ENCRYPTED",
+            ),
+            (
+                "Choose a location that does not already contain a database.",
+                "PROFILE_DATABASE_EXISTS",
+            ),
+            (
+                "This database belongs to another profile.",
+                "PROFILE_DATABASE_IN_USE",
+            ),
+            (
+                "Choose a database file outside the profiles' data folders.",
+                "PROFILE_DATABASE_LOCATION",
+            ),
+            (
+                "The database file does not exist.",
+                "PROFILE_DATABASE_MISSING",
+            ),
+            ("The database is in use.", "PROFILE_DATABASE_BUSY"),
+            (
+                "This database has pending WAL data.",
+                "PROFILE_DATABASE_BUSY",
+            ),
+            (
+                "The selected file is not a supported Wealthfolio database.",
+                "PROFILE_DATABASE_INVALID",
+            ),
+        ];
+        for (message, code) in cases {
+            assert_eq!(database_error_code(message), code, "{message}");
+        }
+    }
+
+    #[test]
+    fn file_urls_are_normalized_before_selection() {
+        assert_eq!(
+            user_path("file:///tmp/wealthfolio.db"),
+            PathBuf::from("/tmp/wealthfolio.db")
+        );
+        assert_eq!(
+            user_path("/tmp/wealthfolio.db"),
+            PathBuf::from("/tmp/wealthfolio.db")
+        );
     }
 }

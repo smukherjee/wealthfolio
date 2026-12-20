@@ -277,6 +277,15 @@ restore flow. A raw copy of an encrypted production database still requires its
 original encryption key; development does not copy or fall back to production
 credentials. Never point development at the live production profile directory.
 
+Desktop always shows the profile chooser at startup and preselects the database
+opened last. **Open database file…** links an existing `.db` as a new profile.
+In **Profile settings**, **Database location** can move the current database,
+switch to another `.db`, or create a new empty database at a path you choose.
+Backups, scratch data, and add-ons stay under the profile directory in app data.
+Removing a profile never deletes a database file that was placed at a chosen
+location. An encrypted database must use this installation's key; restore a
+database encrypted elsewhere from a password-protected backup instead.
+
 #### Packaging for a Distribution
 
 If a package manager delivers updates, set `WEALTHFOLIO_UPDATE_EXPLANATION` to
