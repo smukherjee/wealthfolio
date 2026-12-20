@@ -1,5 +1,6 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { DATABASE_STATE_CHANGED } from "../../adapters/tauri/events";
+import { openDatabaseFileDialog, pickDatabaseDestination } from "@/adapters";
 import { profileErrorCode, profileErrorMessage } from "./error-messages";
 import { clearProfilePreferences } from "@/hooks/use-persistent-state";
 import { DeleteProfileDialog } from "./delete-profile-dialog";
@@ -11,12 +12,24 @@ import { useQueryClient } from "@tanstack/react-query";
 import { isNativeAuthPending } from "./auth-bridge";
 import { isWeb, listenPortfolioUpdateStart } from "@/adapters";
 import { Button, Icons, Input, Label } from "@wealthfolio/ui";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@wealthfolio/ui/components/ui/dialog";
 import { PasswordInput } from "@wealthfolio/ui/components/ui/password-input";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type FormEvent } from "react";
 import {
   profileCommand,
   profileFailureKind,
   profileChangesChannel,
+  type DatabaseLocationCheck,
+  type NewProfileDatabaseMode,
+  type ProfileDatabaseLocation,
+  type ProfileDatabaseMode,
   type ProfileState,
   type ProfileSummary,
 } from "./api";
@@ -36,6 +49,9 @@ import { copyText } from "@wealthfolio/ui/lib/clipboard";
 
 const PROFILE_SELECTION_MS = 180;
 const PROFILE_ACTIVITY_INTERVAL_MS = 30_000;
+const isMobileWebView =
+  typeof navigator !== "undefined" &&
+  /android|iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase());
 const MIN_PASSWORD_LENGTH = 4;
 const MAX_PASSWORD_LENGTH = 128;
 const PASSWORD_LENGTH_ERROR = "PROFILE_PASSWORD_LENGTH";
@@ -84,6 +100,19 @@ export function ProfileShell({ children }: { children: ReactNode }) {
   const [recovery, setRecovery] = useState<string>();
   const [copiedRecovery, setCopiedRecovery] = useState<string>();
   const [covered, setCovered] = useState(false);
+  // Native desktop file pickers are the only supported database chooser.
+  const canPickDatabase = !isWeb && !isMobileWebView;
+  const [databaseLocation, setDatabaseLocation] = useState<ProfileDatabaseLocation>();
+  const [newDatabase, setNewDatabase] = useState<{
+    path: string;
+    mode: NewProfileDatabaseMode;
+  }>();
+  const [databaseChange, setDatabaseChange] = useState<{
+    mode: ProfileDatabaseMode;
+    path: string;
+  }>();
+  const [databaseProof, setDatabaseProof] = useState("");
+  const [databaseBusy, setDatabaseBusy] = useState(false);
   const sessionScope = state?.session?.scopeId;
   const profileProtected = state?.profiles.find(
     (profile) => profile.id === state.session?.profileId,
@@ -361,6 +390,24 @@ export function ProfileShell({ children }: { children: ReactNode }) {
     }
   }, [passwordInvalid, busy]);
 
+  useEffect(() => {
+    if (!canPickDatabase || mode !== "manage" || !sessionScope) {
+      setDatabaseLocation(undefined);
+      return;
+    }
+    let cancelled = false;
+    void profileCommand<ProfileDatabaseLocation>("get_profile_database_location", {}, true)
+      .then((location) => {
+        if (!cancelled) setDatabaseLocation(location);
+      })
+      .catch(() => {
+        if (!cancelled) setDatabaseLocation(undefined);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canPickDatabase, mode, sessionScope]);
+
   async function run(action: () => Promise<void>) {
     if (working.current) return;
     working.current = true;
@@ -544,14 +591,20 @@ export function ProfileShell({ children }: { children: ReactNode }) {
     await run(async () => {
       if (mode === "unlock" && selected) await unlock(selected.id);
       if (mode === "create") {
-        const { recoveryCode, ...created } = await profileCommand<
-          ProfileSummary & { recoveryCode: string | null }
-        >("create_profile", {
+        const payload: Record<string, unknown> = {
           name,
           avatarId: avatar,
           password: passwordManagement ? password : null,
-        });
+        };
+        if (newDatabase) {
+          payload.databasePath = newDatabase.path;
+          payload.databaseMode = newDatabase.mode;
+        }
+        const { recoveryCode, ...created } = await profileCommand<
+          ProfileSummary & { recoveryCode: string | null }
+        >("create_profile", payload);
         intent.current = "switch";
+        setNewDatabase(undefined);
         setSelected(created);
         setState((old) => (old ? { ...old, profiles: [...old.profiles, created] } : old));
         rememberOpeningProfile(created);
@@ -597,7 +650,103 @@ export function ProfileShell({ children }: { children: ReactNode }) {
     setRemovePassword(false);
     setSelected(undefined);
     setAvatar(DEFAULT_PROFILE_AVATAR);
+    setNewDatabase(undefined);
+    setDatabaseChange(undefined);
+    setDatabaseProof("");
     setMode("create");
+  }
+
+  async function chooseNewProfileDatabase(
+    databaseMode: NewProfileDatabaseMode,
+    startCreate = false,
+  ) {
+    const path =
+      databaseMode === "existing"
+        ? await openDatabaseFileDialog()
+        : await pickDatabaseDestination();
+    if (!path) return;
+    setDatabaseBusy(true);
+    setError("");
+    try {
+      if (databaseMode === "existing") {
+        const check = await profileCommand<DatabaseLocationCheck>("check_database_location", {
+          path,
+        });
+        if (check.existingProfile) {
+          setMode("choose");
+          select(check.existingProfile);
+          return;
+        }
+        if (startCreate) beginCreateProfile();
+        setNewDatabase({ path: check.path, mode: databaseMode });
+      } else {
+        if (startCreate) beginCreateProfile();
+        setNewDatabase({ path, mode: databaseMode });
+      }
+    } catch (cause) {
+      setError(String(cause).replace(/^Error:\s*/, ""));
+    } finally {
+      setDatabaseBusy(false);
+    }
+  }
+
+  function databaseFolder(path: string) {
+    const separator = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+    return separator > 0 ? path.slice(0, separator) : undefined;
+  }
+
+  async function pickDatabaseChange(mode: ProfileDatabaseMode) {
+    if (!databaseLocation) return;
+    const path =
+      mode === "useExisting"
+        ? await openDatabaseFileDialog()
+        : await pickDatabaseDestination(databaseFolder(databaseLocation.path));
+    if (!path) return;
+    setDatabaseBusy(true);
+    setError("");
+    try {
+      if (mode === "useExisting") {
+        const check = await profileCommand<DatabaseLocationCheck>("check_database_location", {
+          path,
+        });
+        if (check.existingProfile) {
+          if (check.existingProfile.id === selected?.id) return;
+          setError(`PROFILE_DATABASE_IN_USE: ${check.existingProfile.name}`);
+          return;
+        }
+        setDatabaseChange({ mode, path: check.path });
+      } else {
+        setDatabaseChange({ mode, path });
+      }
+      setDatabaseProof("");
+    } catch (cause) {
+      setError(String(cause).replace(/^Error:\s*/, ""));
+    } finally {
+      setDatabaseBusy(false);
+    }
+  }
+
+  async function applyDatabaseChange() {
+    if (!databaseChange || databaseBusy) return;
+    setDatabaseBusy(true);
+    setError("");
+    try {
+      await profileCommand(
+        "change_profile_database",
+        {
+          mode: databaseChange.mode,
+          path: databaseChange.path,
+          proof: selected?.lockEnabled ? databaseProof || null : null,
+        },
+        true,
+      );
+      setDatabaseChange(undefined);
+      setDatabaseProof("");
+      reloadApplication();
+    } catch (cause) {
+      setError(String(cause).replace(/^Error:\s*/, ""));
+      setDatabaseBusy(false);
+    }
   }
   if (!isWeb && state?.startupError)
     return (
@@ -688,6 +837,13 @@ export function ProfileShell({ children }: { children: ReactNode }) {
   const isProfileEditor = !recovery && (mode === "create" || mode === "manage");
   const isProfilePicker = !recovery && (mode === "choose" || mode === "unlock");
   const hasNoProfiles = state?.profiles.length === 0;
+  const defaultProfile =
+    state?.profiles.find((profile) => profile.id === state.lastProfileId) ?? state?.profiles[0];
+  const orderedProfiles =
+    defaultProfile && state
+      ? [defaultProfile, ...state.profiles.filter((profile) => profile.id !== defaultProfile.id)]
+      : (state?.profiles ?? []);
+  const continueProfile = selected ?? defaultProfile;
   const isRecoveryView = Boolean(recovery) || mode === "recover";
   const recoveryCodeInvalid = mode === "recover" && error.includes("PROFILE_PASSWORD_INVALID");
   const formError =
@@ -708,7 +864,7 @@ export function ProfileShell({ children }: { children: ReactNode }) {
           : "bg-background/95 fixed inset-x-0 bottom-0 z-20 flex justify-center gap-2 border-t px-6 pt-3 pb-[calc(1rem+var(--inset-bottom))] backdrop-blur-md sm:static sm:justify-start sm:border-0 sm:bg-transparent sm:px-0 sm:pt-2 sm:pb-0 sm:backdrop-blur-none"
       }
     >
-      <Button disabled={busy} type="submit">
+      <Button disabled={busy || databaseBusy} type="submit">
         {mode === "recover"
           ? busy
             ? t("profiles.resettingPassword")
@@ -720,7 +876,7 @@ export function ProfileShell({ children }: { children: ReactNode }) {
       <Button
         type="button"
         variant="ghost"
-        disabled={busy}
+        disabled={busy || databaseBusy}
         onClick={() => {
           if (mode === "recover") {
             setError("");
@@ -978,7 +1134,7 @@ export function ProfileShell({ children }: { children: ReactNode }) {
               }
             >
               <AnimatePresence initial={false} mode="popLayout">
-                {state.profiles
+                {orderedProfiles
                   .filter((profile) => mode !== "unlock" || profile.id === selected?.id)
                   .map((profile) => (
                     <motion.button
@@ -994,7 +1150,12 @@ export function ProfileShell({ children }: { children: ReactNode }) {
                       disabled={busy}
                       onClick={() => select(profile)}
                       aria-pressed={selected?.id === profile.id}
-                      className="profile-lock-option focus-visible:outline-ring flex w-28 flex-col items-center gap-4 rounded-2xl p-2 focus-visible:outline focus-visible:outline-2"
+                      data-default={profile.id === defaultProfile?.id ? "true" : undefined}
+                      className={`profile-lock-option focus-visible:outline-ring flex w-28 flex-col items-center gap-4 rounded-2xl p-2 focus-visible:outline focus-visible:outline-2 ${
+                        profile.id === continueProfile?.id
+                          ? "ring-ring ring-offset-background ring-2 ring-offset-2"
+                          : ""
+                      }`}
                     >
                       <span className="profile-lock-avatar">
                         <ProfileAvatar
@@ -1090,11 +1251,29 @@ export function ProfileShell({ children }: { children: ReactNode }) {
                 {t("profiles.back")}
               </Button>
             )}
+            {mode === "choose" && !hasNoProfiles && continueProfile && (
+              <Button disabled={busy || databaseBusy} onClick={() => select(continueProfile)}>
+                {t("profiles.continueWith", { name: continueProfile.name })}
+              </Button>
+            )}
+            {canPickDatabase && (
+              <Button
+                variant="ghost"
+                size={hasNoProfiles ? "lg" : "sm"}
+                className={
+                  hasNoProfiles ? "px-8" : "profile-lock-add text-muted-foreground text-xs"
+                }
+                disabled={busy || databaseBusy}
+                onClick={() => void chooseNewProfileDatabase("existing", true)}
+              >
+                {t("profiles.openDatabaseFile")}
+              </Button>
+            )}
             <Button
               variant={hasNoProfiles ? "default" : "ghost"}
               size={hasNoProfiles ? "lg" : "sm"}
               className={hasNoProfiles ? "px-8" : "profile-lock-add text-muted-foreground text-xs"}
-              disabled={busy}
+              disabled={busy || databaseBusy}
               onClick={beginCreateProfile}
             >
               {state?.profiles.length === 0 ? t("profiles.create") : t("profiles.add")}
@@ -1182,6 +1361,82 @@ export function ProfileShell({ children }: { children: ReactNode }) {
                 </div>
               </>
             )}
+            {(mode === "create" || mode === "manage") && canPickDatabase && (
+              <section className="space-y-2 rounded-2xl border border-black/5 bg-white/40 p-4 dark:border-white/10 dark:bg-black/15">
+                <Label>{t("profiles.databaseLocation")}</Label>
+                <p className="text-muted-foreground font-mono text-xs break-all">
+                  {mode === "manage"
+                    ? (databaseLocation?.path ?? t("profiles.databaseLocationLoading"))
+                    : (newDatabase?.path ?? t("profiles.databaseLocationDefault"))}
+                </p>
+                {mode === "manage" && databaseLocation && !databaseLocation.exists && (
+                  <p className="text-destructive text-sm">{t("profiles.databaseMissing")}</p>
+                )}
+                {mode === "manage" ? (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || databaseBusy || !databaseLocation}
+                      onClick={() => void pickDatabaseChange("move")}
+                    >
+                      {t("profiles.moveDatabase")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || databaseBusy || !databaseLocation}
+                      onClick={() => void pickDatabaseChange("useExisting")}
+                    >
+                      {t("profiles.useExistingDatabase")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || databaseBusy || !databaseLocation}
+                      onClick={() => void pickDatabaseChange("createNew")}
+                    >
+                      {t("profiles.createDatabaseHere")}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || databaseBusy}
+                      onClick={() => void chooseNewProfileDatabase("existing")}
+                    >
+                      {t("profiles.useExistingDatabase")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || databaseBusy}
+                      onClick={() => void chooseNewProfileDatabase("new")}
+                    >
+                      {t("profiles.chooseNewDatabaseLocation")}
+                    </Button>
+                    {newDatabase && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy || databaseBusy}
+                        onClick={() => setNewDatabase(undefined)}
+                      >
+                        {t("profiles.useManagedDatabase")}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
             {mode === "recover" && passwordFields}
             {isProfileEditor && <ProfileAvatarPicker value={avatar} onChange={setAvatar} />}
             {formActions}
@@ -1201,6 +1456,73 @@ export function ProfileShell({ children }: { children: ReactNode }) {
               </section>
             )}
           </form>
+        )}
+        {databaseChange && (
+          <Dialog
+            open
+            onOpenChange={(open) => {
+              if (!open && !databaseBusy) {
+                setDatabaseChange(undefined);
+                setDatabaseProof("");
+                setError("");
+              }
+            }}
+          >
+            <DialogContent
+              className="gap-6 rounded-3xl sm:!max-w-md"
+              mobileClassName="overflow-y-auto [--overlay-max-height:90dvh]"
+            >
+              <DialogHeader className="gap-3 text-start">
+                <DialogTitle>{t("profiles.databaseChangeTitle")}</DialogTitle>
+                <DialogDescription>
+                  {databaseChange.mode === "move"
+                    ? t("profiles.databaseMoveConfirm", { path: databaseChange.path })
+                    : databaseChange.mode === "useExisting"
+                      ? t("profiles.databaseUseConfirm", { path: databaseChange.path })
+                      : t("profiles.databaseCreateConfirm", { path: databaseChange.path })}
+                  <span className="mt-2 block">{t("profiles.databaseChangeNote")}</span>
+                </DialogDescription>
+              </DialogHeader>
+              {selected?.lockEnabled && (
+                <div className="space-y-2">
+                  <Label htmlFor="database-change-proof">{t("profiles.currentProof")}</Label>
+                  <PasswordInput
+                    id="database-change-proof"
+                    showLabel={t("profiles.showProof")}
+                    hideLabel={t("profiles.hideProof")}
+                    autoComplete="off"
+                    value={databaseProof}
+                    onChange={(event) => {
+                      setDatabaseProof(event.target.value);
+                      setError("");
+                    }}
+                  />
+                </div>
+              )}
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={databaseBusy}
+                  onClick={() => {
+                    setDatabaseChange(undefined);
+                    setDatabaseProof("");
+                    setError("");
+                  }}
+                >
+                  {t("profiles.cancel")}
+                </Button>
+                <Button
+                  type="button"
+                  disabled={databaseBusy || (selected?.lockEnabled && !databaseProof)}
+                  onClick={() => void applyDatabaseChange()}
+                >
+                  {databaseBusy ? t("profiles.databaseChanging") : t("profiles.continue")}
+                </Button>
+              </DialogFooter>
+              {formError}
+            </DialogContent>
+          </Dialog>
         )}
         {deleteOpen && selected && (
           <DeleteProfileDialog

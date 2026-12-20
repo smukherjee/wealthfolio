@@ -78,3 +78,16 @@ it.each([
   expect(screen.getByRole("alert")).toHaveTextContent(message);
   expect(screen.queryByText(/PROFILE_/)).not.toBeInTheDocument();
 });
+
+it("states that a chosen database file is kept", () => {
+  render(
+    <DeleteProfileDialog
+      profile={{ ...profile, hasCustomDatabase: true }}
+      onClose={vi.fn()}
+      onDelete={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByText(/The database file at its chosen location will be kept\./),
+  ).toBeInTheDocument();
+});

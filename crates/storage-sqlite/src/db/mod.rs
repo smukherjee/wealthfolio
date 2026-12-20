@@ -599,6 +599,172 @@ pub fn bootstrap(
     Ok(access)
 }
 
+/// Read-only description of a database file selected by the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DatabaseFileInspection {
+    pub encrypted: bool,
+}
+
+/// Validates an existing database file without migrating or modifying it.
+pub fn inspect_existing_database(
+    path: &Path,
+    key: Option<Arc<DbEncryptionKey>>,
+) -> anyhow::Result<DatabaseFileInspection> {
+    use anyhow::{ensure, Context};
+
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("The database file at {} cannot be read", path.display()))?;
+    ensure!(
+        !metadata.file_type().is_symlink() && metadata.file_type().is_file(),
+        "Select a regular database file"
+    );
+    ensure!(metadata.len() > 0, "The selected database file is empty");
+
+    let mut header = [0u8; 16];
+    fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .with_context(|| "The selected file is too short to be a database")?;
+    ensure!(
+        !header.starts_with(b"WFOLIOBACKUP"),
+        "This is a Wealthfolio backup package. Restore it from Settings > Backups instead."
+    );
+
+    let mut wal = path.as_os_str().to_os_string();
+    wal.push("-wal");
+    if let Ok(metadata) = fs::metadata(Path::new(&wal)) {
+        ensure!(
+            metadata.len() == 0,
+            "This database has pending WAL data. Close the app using it, or create a complete backup first."
+        );
+    }
+
+    let path_str = path
+        .to_str()
+        .context("The database file path is not valid UTF-8")?;
+    let access = probe(path_str, key)?;
+    let encrypted = &header != SQLITE_MAGIC;
+    let conn = access.connect_rusqlite()?;
+    portable::validate_database(&conn, encrypted, metadata.len())
+        .context("The selected file is not a supported Wealthfolio database")?;
+    Ok(DatabaseFileInspection { encrypted })
+}
+
+fn ensure_database_destination_absent(path: &Path) -> anyhow::Result<()> {
+    use anyhow::ensure;
+
+    ensure!(
+        !path.exists(),
+        "Choose a location that does not already have a file"
+    );
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        ensure!(
+            !Path::new(&sidecar).exists(),
+            "Choose a location that does not already have database files"
+        );
+    }
+    Ok(())
+}
+
+/// Checks that the destination filesystem can hold the database plus headroom.
+pub fn require_database_copy_space(source: &Path, destination: &Path) -> anyhow::Result<()> {
+    use anyhow::Context;
+
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .context("Choose a database file path")?;
+    let file_size = fs::metadata(source)?.len();
+    space::require(parent, file_size)?;
+    Ok(())
+}
+
+/// Copies a live database to a new, verified location. The source is untouched.
+pub fn copy_database_verified(
+    source: &DbAccess,
+    destination: &Path,
+    key: Option<Arc<DbEncryptionKey>>,
+) -> anyhow::Result<()> {
+    use anyhow::{ensure, Context};
+
+    ensure_database_destination_absent(destination)?;
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .context("Choose a database file path")?;
+    require_database_copy_space(Path::new(source.path()), destination)?;
+    let file_name = destination
+        .file_name()
+        .context("Choose a database file path")?
+        .to_string_lossy();
+    let staged = parent.join(format!(".{file_name}.{}.copy", uuid::Uuid::new_v4()));
+    let staged_str = staged
+        .to_str()
+        .context("The database file path is not valid UTF-8")?;
+    let result = (|| -> anyhow::Result<()> {
+        copy_database(source, staged_str, key.as_deref())?;
+        let inspection = inspect_existing_database(&staged, key.clone())?;
+        ensure!(
+            inspection.encrypted == key.is_some(),
+            "The copied database does not match the profile's encryption state"
+        );
+        fs::rename(&staged, destination)
+            .with_context(|| format!("Cannot move the database to {}", destination.display()))?;
+        maintenance::fsync_parent_dir(destination)
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = remove_database_files(staged_str);
+        let _ = remove_file_with_retries(&format!("{staged_str}-journal"));
+    }
+    result
+}
+
+/// Removes a database and its sidecars. Call only after the registry points elsewhere.
+pub fn delete_database_files(path: &Path) -> anyhow::Result<()> {
+    use anyhow::Context;
+
+    let path = path
+        .to_str()
+        .context("The database file path is not valid UTF-8")?;
+    remove_database_files(path).map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    remove_file_with_retries(&format!("{path}-journal"))
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Ok(())
+}
+
+/// Creates an empty, migrated database at a user-chosen path.
+pub fn create_database_at(path: &Path, key: Option<Arc<DbEncryptionKey>>) -> anyhow::Result<()> {
+    use anyhow::Context;
+
+    ensure_database_destination_absent(path)?;
+    let path_str = path
+        .to_str()
+        .context("The database file path is not valid UTF-8")?;
+    // Reserve the file so a concurrent writer cannot appear between the check and open.
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .with_context(|| format!("Cannot create a database at {}", path.display()))?;
+    let result = (|| -> anyhow::Result<()> {
+        let access = match key {
+            Some(key) => DbAccess::encrypted(path_str, key),
+            None => DbAccess::plaintext(path_str),
+        };
+        access.prepare()?;
+        access.run_migrations()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = remove_database_files(path_str);
+        let _ = remove_file_with_retries(&format!("{path_str}-journal"));
+    }
+    result
+}
+
 /// Determines an existing database's encryption state by trying to open it.
 ///
 /// Tries the key first when one is available, then falls back to an unkeyed open
@@ -2582,3 +2748,155 @@ mod signature_default_theme_tests;
 
 #[cfg(test)]
 mod entity_images_migration_tests;
+
+#[cfg(test)]
+mod database_location_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn plaintext_db(path: &Path) {
+        let access = DbAccess::plaintext(path.to_str().unwrap());
+        access.prepare().unwrap();
+        access.run_migrations().unwrap();
+    }
+
+    #[test]
+    fn inspects_plaintext_databases_and_rejects_invalid_files() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("app.db");
+        plaintext_db(&db);
+        assert!(!inspect_existing_database(&db, None).unwrap().encrypted);
+
+        let invalid = dir.path().join("invalid.db");
+        let conn = RusqliteConnection::open(&invalid).unwrap();
+        conn.execute_batch("CREATE TABLE unrelated (id INTEGER);")
+            .unwrap();
+        drop(conn);
+        let error = inspect_existing_database(&invalid, None).unwrap_err();
+        assert!(error.to_string().contains("not a supported"), "{error}");
+
+        let missing = dir.path().join("missing.db");
+        assert!(inspect_existing_database(&missing, None).is_err());
+
+        let backup = dir.path().join("backup.wfbackup");
+        fs::write(&backup, b"WFOLIOBACKUP\0\0\0\x01").unwrap();
+        let error = inspect_existing_database(&backup, None).unwrap_err();
+        assert!(error.to_string().contains("backup package"), "{error}");
+    }
+
+    #[test]
+    fn refuses_a_database_with_pending_wal_data() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("app.db");
+        plaintext_db(&db);
+        fs::write(format!("{}-wal", db.display()), b"pending").unwrap();
+        let error = inspect_existing_database(&db, None).unwrap_err();
+        assert!(error.to_string().contains("pending WAL"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_database_files() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("app.db");
+        plaintext_db(&db);
+        let link = dir.path().join("link.db");
+        std::os::unix::fs::symlink(&db, &link).unwrap();
+        let error = inspect_existing_database(&link, None).unwrap_err();
+        assert!(
+            error.to_string().contains("regular database file"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn inspects_encrypted_databases_only_with_the_matching_key() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("encrypted.db");
+        let key = Arc::new(DbEncryptionKey::generate());
+        let access = DbAccess::encrypted(db.to_str().unwrap(), key.clone());
+        access.prepare().unwrap();
+        access.run_migrations().unwrap();
+
+        assert!(inspect_existing_database(&db, None).is_err());
+        assert!(inspect_existing_database(&db, Some(key)).unwrap().encrypted);
+        let wrong = Arc::new(DbEncryptionKey::generate());
+        assert!(inspect_existing_database(&db, Some(wrong)).is_err());
+    }
+
+    #[test]
+    fn copies_a_database_to_a_verified_destination_and_leaves_the_source() {
+        let dir = tempdir().unwrap();
+        let source_path = dir.path().join("source.db");
+        plaintext_db(&source_path);
+        let source = DbAccess::plaintext(source_path.to_str().unwrap());
+        let destination = dir.path().join("chosen").join("copy.db");
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+
+        copy_database_verified(&source, &destination, None).unwrap();
+
+        assert!(source_path.exists());
+        assert!(
+            !inspect_existing_database(&destination, None)
+                .unwrap()
+                .encrypted
+        );
+        let error = copy_database_verified(&source, &destination, None).unwrap_err();
+        assert!(error.to_string().contains("already"), "{error}");
+    }
+
+    #[test]
+    fn copies_an_encrypted_database_with_its_key() {
+        let dir = tempdir().unwrap();
+        let source_path = dir.path().join("source.db");
+        let key = Arc::new(DbEncryptionKey::generate());
+        let access = DbAccess::encrypted(source_path.to_str().unwrap(), key.clone());
+        access.prepare().unwrap();
+        access.run_migrations().unwrap();
+        let destination = dir.path().join("copy.db");
+
+        copy_database_verified(&access, &destination, Some(key.clone())).unwrap();
+
+        assert!(inspect_existing_database(&destination, None).is_err());
+        assert!(
+            inspect_existing_database(&destination, Some(key))
+                .unwrap()
+                .encrypted
+        );
+    }
+
+    #[test]
+    fn creates_an_empty_database_and_refuses_existing_paths() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("new.db");
+        create_database_at(&db, None).unwrap();
+        assert!(!inspect_existing_database(&db, None).unwrap().encrypted);
+        assert!(create_database_at(&db, None).is_err());
+
+        let encrypted = dir.path().join("new-encrypted.db");
+        let key = Arc::new(DbEncryptionKey::generate());
+        create_database_at(&encrypted, Some(key.clone())).unwrap();
+        assert!(
+            inspect_existing_database(&encrypted, Some(key))
+                .unwrap()
+                .encrypted
+        );
+    }
+
+    #[test]
+    fn deletes_the_database_and_its_sidecars() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("app.db");
+        plaintext_db(&db);
+        for suffix in ["-wal", "-shm", "-journal"] {
+            fs::write(format!("{}{suffix}", db.display()), b"sidecar").unwrap();
+        }
+
+        delete_database_files(&db).unwrap();
+
+        assert!(!db.exists());
+        for suffix in ["-wal", "-shm", "-journal"] {
+            assert!(!PathBuf::from(format!("{}{suffix}", db.display())).exists());
+        }
+    }
+}

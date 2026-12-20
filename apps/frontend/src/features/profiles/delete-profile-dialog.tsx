@@ -74,6 +74,7 @@ export function DeleteProfileDialog({
             {t("profiles.deleteWarning")}
             <span className="mt-2 block">
               {t("profiles.deletePreserved")}
+              {profile.hasCustomDatabase && <> {t("profiles.deleteCustomDatabase")}</>}
               {isWeb && <> {t("profiles.deleteServerWarning")}</>}
             </span>
           </DialogDescription>

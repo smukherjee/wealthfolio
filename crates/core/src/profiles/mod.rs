@@ -117,6 +117,11 @@ pub struct Profile {
     /// Hosts retain this saved path unless they explicitly override it in memory
     /// to follow a moved mobile sandbox.
     pub legacy_database: Option<PathBuf>,
+    /// A user-chosen database file for this profile. It overrides the managed
+    /// path for any profile, including the legacy profile. Backups, scratch data
+    /// and add-ons stay under the profile root.
+    #[serde(default)]
+    pub database_path: Option<PathBuf>,
     #[serde(default)]
     pub legacy_addons_root: Option<PathBuf>,
     pub connect: Option<ConnectBinding>,
@@ -130,6 +135,7 @@ pub struct ProfileSummary {
     pub avatar_id: String,
     pub lock_enabled: bool,
     pub is_legacy: bool,
+    pub has_custom_database: bool,
     pub has_connect_binding: bool,
 }
 
@@ -141,6 +147,7 @@ impl From<&Profile> for ProfileSummary {
             avatar_id: profile.avatar_id.clone(),
             lock_enabled: profile.lock_enabled,
             is_legacy: profile.legacy_database.is_some(),
+            has_custom_database: profile.database_path.is_some(),
             has_connect_binding: profile.connect.is_some(),
         }
     }
@@ -150,6 +157,18 @@ impl From<&Profile> for ProfileSummary {
 pub struct ProfilePaths {
     pub root: PathBuf,
     pub database: PathBuf,
+    /// True when the database path was chosen by the user rather than being the
+    /// managed `profiles/<id>/app.db` or the adopted legacy file.
+    pub database_is_custom: bool,
+}
+
+/// The outcome of checking a database file the user selected.
+#[derive(Clone, Debug)]
+pub enum DatabaseSelection {
+    /// The file already belongs to a profile, which must be activated instead.
+    Existing(ProfileSummary),
+    /// A new, validated location for a profile database.
+    Custom(PathBuf),
 }
 
 impl ProfilePaths {

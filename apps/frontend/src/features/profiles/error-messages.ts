@@ -43,6 +43,22 @@ export function profileErrorMessage(error: unknown, t: TFunction<"common">): str
       return t("profiles.errors.copy");
     case "PROFILE_PASSWORD_LENGTH":
       return t("profiles.errors.passwordLength", { min: 4, max: 128 });
+    case "PROFILE_DATABASE_BACKUP":
+      return t("profiles.errors.databaseBackup");
+    case "PROFILE_DATABASE_EXISTS":
+      return t("profiles.errors.databaseExists");
+    case "PROFILE_DATABASE_ENCRYPTED":
+      return t("profiles.errors.databaseEncrypted");
+    case "PROFILE_DATABASE_IN_USE":
+      return t("profiles.errors.databaseInUse");
+    case "PROFILE_DATABASE_LOCATION":
+      return t("profiles.errors.databaseLocation");
+    case "PROFILE_DATABASE_MISSING":
+      return t("profiles.errors.databaseMissing");
+    case "PROFILE_DATABASE_BUSY":
+      return t("profiles.errors.databaseBusy");
+    case "PROFILE_DATABASE_INVALID":
+      return t("profiles.errors.databaseInvalid");
     case "PROFILE_INVALID":
       if (raw.includes("profile name of 1–60")) return t("profiles.errors.name");
       if (raw.includes("bundled avatar")) return t("profiles.errors.avatar");

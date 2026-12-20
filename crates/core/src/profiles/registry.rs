@@ -21,7 +21,8 @@ const REGISTRY_FILE: &str = "profiles.json";
 const REGISTRY_BACKUP: &str = "profiles.json.bak";
 const REGISTRY_ARCHIVES: &str = "profile-registry-backups";
 const DELETIONS_DIR: &str = "profile-deletions";
-const REGISTRY_VERSION: u32 = 1;
+const REGISTRY_VERSION: u32 = 2;
+const REGISTRY_VERSION_LEGACY: u32 = 1;
 const RECOVERY_DOMAIN: &[u8] = b"wealthfolio/profile-recovery/v1/";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -29,6 +30,10 @@ const RECOVERY_DOMAIN: &[u8] = b"wealthfolio/profile-recovery/v1/";
 struct RegistryData {
     version: u32,
     default_profile_id: Option<Uuid>,
+    /// The profile opened most recently, used to preselect the startup chooser.
+    /// A stale id is cleared while reading rather than making the registry invalid.
+    #[serde(default)]
+    last_profile_id: Option<Uuid>,
 
     profiles: Vec<Profile>,
 }
@@ -81,12 +86,50 @@ fn validate_name(name: &str, avatar: &str) -> ProfileResult<()> {
     Ok(())
 }
 
+fn validate_custom_database(path: &Path) -> ProfileResult<()> {
+    if !path.is_absolute() || path.file_name().is_none() {
+        return Err(ProfileError::Invalid(
+            "Choose an absolute database file path.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn canonical_selection_path(path: &Path) -> ProfileResult<PathBuf> {
+    if path.exists() {
+        return path.canonicalize().map_err(|_| {
+            ProfileError::Invalid("The database file does not exist or cannot be read.".into())
+        });
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| ProfileError::Invalid("Choose a database file path.".into()))?;
+    let parent = parent
+        .canonicalize()
+        .map_err(|_| ProfileError::Invalid("The chosen database folder does not exist.".into()))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| ProfileError::Invalid("Choose a database file path.".into()))?;
+    Ok(parent.join(name))
+}
+
+fn database_sidecars(path: &Path) -> [PathBuf; 3] {
+    ["-wal", "-shm", "-journal"].map(|suffix| {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        PathBuf::from(sidecar)
+    })
+}
+
 fn validate_data(data: &RegistryData) -> ProfileResult<()> {
     let ids: std::collections::HashSet<_> = data.profiles.iter().map(|p| p.id).collect();
+    let mut custom_databases = std::collections::HashSet::new();
     if data.version != REGISTRY_VERSION
         || ids.len() != data.profiles.len()
         || data.default_profile_id.is_some_and(|id| !ids.contains(&id))
         || (data.default_profile_id.is_none() && !data.profiles.is_empty())
+        || data.last_profile_id.is_some_and(|id| !ids.contains(&id))
         || data
             .profiles
             .iter()
@@ -98,8 +141,28 @@ fn validate_data(data: &RegistryData) -> ProfileResult<()> {
     }
     for profile in &data.profiles {
         validate_name(&profile.name, &profile.avatar_id)?;
+        if let Some(database) = &profile.database_path {
+            validate_custom_database(database)?;
+            if !custom_databases.insert(normalized_path(database)) {
+                return Err(ProfileError::Invalid(
+                    "Two profiles cannot use the same database file.".into(),
+                ));
+            }
+        }
     }
     Ok(())
+}
+
+/// Compare paths the way the host filesystem does for the characters that matter.
+fn normalized_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
 }
 
 // Retired pre-release artwork must not make an otherwise valid registry unreadable.
@@ -145,10 +208,19 @@ const RETIRED_AVATARS: &[&str] = &[
 fn read_registry(path: &Path) -> ProfileResult<RegistryData> {
     let mut data: RegistryData =
         serde_json::from_slice(&fs::read(path).map_err(storage_error)?).map_err(storage_error)?;
+    if data.version == REGISTRY_VERSION_LEGACY {
+        data.version = REGISTRY_VERSION;
+    }
     for profile in &mut data.profiles {
         if RETIRED_AVATARS.contains(&profile.avatar_id.as_str()) {
             profile.avatar_id = DEFAULT_PROFILE_AVATAR.into();
         }
+    }
+    if data
+        .last_profile_id
+        .is_some_and(|id| !data.profiles.iter().any(|profile| profile.id == id))
+    {
+        data.last_profile_id = None;
     }
     validate_data(&data)?;
     Ok(data)
@@ -250,6 +322,7 @@ impl ProfileRegistry {
             let data = RegistryData {
                 version: REGISTRY_VERSION,
                 default_profile_id: None,
+                last_profile_id: None,
                 profiles: vec![],
             };
             atomic_write(
@@ -298,12 +371,14 @@ impl ProfileRegistry {
                 // Lost registry files must not bypass an inherited legacy lock.
                 never_protected: !legacy_database.exists() || !had_owner_file,
                 legacy_database: legacy_database.exists().then_some(legacy_database),
+                database_path: None,
                 legacy_addons_root: None,
                 connect: None,
             };
             let data = RegistryData {
                 version: REGISTRY_VERSION,
                 default_profile_id: Some(id),
+                last_profile_id: None,
                 profiles: vec![profile],
             };
             atomic_write(
@@ -448,11 +523,14 @@ impl ProfileRegistry {
         let paths = self.paths(&profile);
         if profile.legacy_database.is_some() {
             // The legacy root also contains other profiles and shared vault files.
-            for suffix in ["", "-wal", "-shm", "-journal", ".encrypted"] {
-                remove_owned_path(&PathBuf::from(format!(
-                    "{}{suffix}",
-                    paths.database.display()
-                )))?;
+            // A relocated legacy database is user-owned and must survive deletion.
+            if profile.database_path.is_none() {
+                for suffix in ["", "-wal", "-shm", "-journal", ".encrypted"] {
+                    remove_owned_path(&PathBuf::from(format!(
+                        "{}{suffix}",
+                        paths.database.display()
+                    )))?;
+                }
             }
             for path in [
                 paths.backups(),
@@ -462,8 +540,23 @@ impl ProfileRegistry {
             ] {
                 remove_owned_path(&path)?;
             }
+            if paths.database_is_custom {
+                remove_owned_path(&paths.root.join("database.encrypted"))?;
+            }
             if let Some(root) = &profile.legacy_addons_root {
                 remove_owned_path(&root.join("addons"))?;
+            }
+        } else if paths.database_is_custom && paths.database.starts_with(&paths.root) {
+            // The custom file was placed inside the profile directory. Keep the
+            // database while removing the app-managed data around it.
+            for path in [
+                paths.backups(),
+                paths.scratch(),
+                paths.addons(),
+                paths.root.join("pending-exports"),
+                paths.root.join("database.encrypted"),
+            ] {
+                remove_owned_path(&path)?;
             }
         } else {
             remove_owned_path(&paths.root)?;
@@ -472,6 +565,11 @@ impl ProfileRegistry {
         next.profiles.retain(|p| p.id != id);
         if next.default_profile_id == Some(id) {
             next.default_profile_id = next.profiles.first().map(|p| p.id);
+        }
+        if next.last_profile_id == Some(id) {
+            next.last_profile_id = next
+                .default_profile_id
+                .or_else(|| next.profiles.first().map(|p| p.id));
         }
         self.save(&mut data, next)
     }
@@ -522,22 +620,24 @@ impl ProfileRegistry {
     }
 
     pub fn paths(&self, profile: &Profile) -> ProfilePaths {
-        match &profile.legacy_database {
-            Some(database) => ProfilePaths {
-                root: self.root.clone(),
-                database: self
-                    .legacy_database_override
+        let (root, managed_database) = match &profile.legacy_database {
+            Some(database) => (
+                self.root.clone(),
+                self.legacy_database_override
                     .as_ref()
                     .unwrap_or(database)
                     .clone(),
-            },
+            ),
             None => {
                 let root = self.root.join("profiles").join(profile.id.to_string());
-                ProfilePaths {
-                    database: root.join("app.db"),
-                    root,
-                }
+                let database = root.join("app.db");
+                (root, database)
             }
+        };
+        ProfilePaths {
+            root,
+            database: profile.database_path.clone().unwrap_or(managed_database),
+            database_is_custom: profile.database_path.is_some(),
         }
     }
 
@@ -595,9 +695,31 @@ impl ProfileRegistry {
         avatar: &str,
         password: Option<&str>,
     ) -> ProfileResult<(ProfileSummary, Option<String>)> {
+        self.create_with_database(name, avatar, password, None, None)
+    }
+
+    /// Creates a profile, optionally storing its database at a user-chosen path.
+    ///
+    /// A database key is written under the new profile's scoped credential
+    /// namespace before the profile is published, so a profile never appears
+    /// without the key that opens its encrypted database.
+    pub fn create_with_database(
+        &self,
+        name: &str,
+        avatar: &str,
+        password: Option<&str>,
+        database_path: Option<PathBuf>,
+        database_key_hex: Option<&str>,
+    ) -> ProfileResult<(ProfileSummary, Option<String>)> {
         validate_name(name, avatar)?;
+        if let Some(database) = &database_path {
+            validate_custom_database(database)?;
+        }
         let (record, recovery) = new_lock_record(password)?;
         let mut data = self.data()?;
+        if let Some(database) = &database_path {
+            self.validate_custom_location(&data, database)?;
+        }
         let profile = Profile {
             id: Uuid::new_v4(),
             name: name.trim().into(),
@@ -605,6 +727,7 @@ impl ProfileRegistry {
             lock_enabled: password.is_some(),
             never_protected: password.is_none(),
             legacy_database: None,
+            database_path,
             legacy_addons_root: None,
             connect: None,
         };
@@ -617,8 +740,198 @@ impl ProfileRegistry {
             // Do not publish a protected profile until its credential is saved.
             self.write_lock(&profile, &record)?;
         }
-        self.save(&mut data, next)?;
+        let store = self.secret_store(&profile);
+        let key_written = match database_key_hex.filter(|key| !key.trim().is_empty()) {
+            Some(key) => {
+                store
+                    .set_secret(DATABASE_KEY_SECRET, key)
+                    .map_err(credential_error)?;
+                true
+            }
+            None => false,
+        };
+        if let Err(error) = self.save(&mut data, next) {
+            if key_written {
+                let _ = store.delete_secret(DATABASE_KEY_SECRET);
+            }
+            return Err(error);
+        }
         Ok((ProfileSummary::from(&profile), recovery))
+    }
+
+    /// Changes the database file a profile uses. This is the commit point for a
+    /// move: callers copy and verify the destination first, then call this, then
+    /// remove the old file.
+    pub fn set_database_path(&self, id: Uuid, database_path: Option<PathBuf>) -> ProfileResult<()> {
+        if let Some(database) = &database_path {
+            validate_custom_database(database)?;
+        }
+        let mut data = self.data()?;
+        if let Some(database) = &database_path {
+            self.validate_custom_location(&data, database)?;
+        }
+        let mut next = data.clone();
+        next.profiles
+            .iter_mut()
+            .find(|profile| profile.id == id && !self.is_deleting(id))
+            .ok_or(ProfileError::NotFound)?
+            .database_path = database_path;
+        self.save(&mut data, next)
+    }
+
+    pub fn last_profile_id(&self) -> ProfileResult<Option<Uuid>> {
+        Ok(self.data()?.last_profile_id)
+    }
+
+    pub fn remember_last_profile(&self, id: Uuid) -> ProfileResult<()> {
+        let mut data = self.data()?;
+        if data.last_profile_id == Some(id) {
+            return Ok(());
+        }
+        if !data
+            .profiles
+            .iter()
+            .any(|profile| profile.id == id && !self.is_deleting(id))
+        {
+            return Err(ProfileError::NotFound);
+        }
+        let mut next = data.clone();
+        next.last_profile_id = Some(id);
+        self.save(&mut data, next)
+    }
+
+    /// The installation-level database key, used to open a file that was
+    /// encrypted before profiles were split.
+    pub fn installation_database_key_hex(&self) -> ProfileResult<Option<String>> {
+        self.secrets
+            .get_secret(DATABASE_KEY_SECRET)
+            .map_err(credential_error)
+    }
+
+    /// Resolves a selected file to an existing profile or a new custom location.
+    pub fn resolve_database_selection(&self, path: &Path) -> ProfileResult<DatabaseSelection> {
+        let canonical = path.canonicalize().map_err(|_| {
+            ProfileError::Invalid("The database file does not exist or cannot be read.".into())
+        })?;
+        let data = self.data()?;
+        for profile in &data.profiles {
+            let paths = self.paths(profile);
+            if paths
+                .database
+                .canonicalize()
+                .is_ok_and(|path| path == canonical)
+            {
+                if self.is_deleting(profile.id) {
+                    return Err(ProfileError::Invalid(
+                        "That database belongs to a profile that is being deleted.".into(),
+                    ));
+                }
+                return Ok(DatabaseSelection::Existing(ProfileSummary::from(profile)));
+            }
+        }
+        validate_custom_database(&canonical)?;
+        self.validate_not_in_profile_data(&data, &canonical)?;
+        Ok(DatabaseSelection::Custom(canonical))
+    }
+
+    /// Validates a destination that must not exist yet and returns its resolved path.
+    pub fn resolve_new_database_path(&self, path: &Path) -> ProfileResult<PathBuf> {
+        validate_custom_database(path)?;
+        if path.exists()
+            || database_sidecars(path)
+                .iter()
+                .any(|sidecar| sidecar.exists())
+        {
+            return Err(ProfileError::Invalid(
+                "Choose a location that does not already contain a database.".into(),
+            ));
+        }
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .ok_or_else(|| ProfileError::Invalid("Choose a database file path.".into()))?;
+        let parent = parent.canonicalize().map_err(|_| {
+            ProfileError::Invalid("The chosen database folder does not exist.".into())
+        })?;
+        if !parent.is_dir() {
+            return Err(ProfileError::Invalid(
+                "The chosen database folder does not exist.".into(),
+            ));
+        }
+        let destination = parent.join(
+            path.file_name()
+                .expect("validate_custom_database checks the file name"),
+        );
+        let data = self.data()?;
+        let normalized = normalized_path(&destination);
+        if data
+            .profiles
+            .iter()
+            .any(|profile| normalized_path(&self.paths(profile).database) == normalized)
+        {
+            return Err(ProfileError::Invalid(
+                "This database belongs to another profile.".into(),
+            ));
+        }
+        self.validate_not_in_profile_data(&data, &destination)?;
+        Ok(destination)
+    }
+
+    fn validate_custom_location(&self, data: &RegistryData, path: &Path) -> ProfileResult<()> {
+        let normalized = normalized_path(path);
+        if data
+            .profiles
+            .iter()
+            .any(|profile| normalized_path(&self.paths(profile).database) == normalized)
+        {
+            return Err(ProfileError::Invalid(
+                "This database belongs to another profile.".into(),
+            ));
+        }
+        self.validate_not_in_profile_data(data, path)
+    }
+
+    fn validate_not_in_profile_data(&self, data: &RegistryData, path: &Path) -> ProfileResult<()> {
+        let resolved = canonical_selection_path(path)?;
+        // The `profiles` directory is exclusively app-managed. A user-chosen
+        // database there could be removed with its profile directory.
+        let managed_root = self
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| self.root.clone())
+            .join("profiles");
+        if resolved.starts_with(&managed_root) {
+            return Err(ProfileError::Invalid(
+                "Choose a database file outside the profiles' data folders.".into(),
+            ));
+        }
+        for profile in &data.profiles {
+            for root in self.profile_data_roots(profile) {
+                if root
+                    .canonicalize()
+                    .is_ok_and(|root| resolved.starts_with(root))
+                {
+                    return Err(ProfileError::Invalid(
+                        "Choose a database file outside the profiles' data folders.".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn profile_data_roots(&self, profile: &Profile) -> Vec<PathBuf> {
+        let paths = self.paths(profile);
+        if profile.legacy_database.is_some() {
+            vec![
+                paths.backups(),
+                paths.scratch(),
+                paths.addons(),
+                paths.root.join("pending-exports"),
+            ]
+        } else {
+            vec![paths.root]
+        }
     }
 
     pub fn update(&self, id: Uuid, name: &str, avatar: &str) -> ProfileResult<()> {
@@ -2051,5 +2364,327 @@ mod tests {
             std::os::unix::fs::symlink(&paths.database, &link).unwrap();
             assert!(registry.validate_import_path(a, &link).is_err());
         }
+    }
+
+    #[test]
+    fn database_path_overrides_managed_and_legacy_paths_without_moving_app_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("app.db");
+        fs::write(&legacy, b"legacy").unwrap();
+        let registry = ProfileRegistry::open(
+            dir.path().into(),
+            legacy.clone(),
+            Arc::new(Secrets::default()),
+        )
+        .unwrap();
+        let legacy_id = registry.default_id().unwrap();
+        let legacy_paths = registry.paths(&registry.profile(legacy_id).unwrap());
+        assert_eq!(legacy_paths.database, legacy);
+        assert!(!legacy_paths.database_is_custom);
+
+        let managed = registry
+            .create("Managed", DEFAULT_PROFILE_AVATAR)
+            .unwrap()
+            .id;
+        let managed_paths = registry.paths(&registry.profile(managed).unwrap());
+        assert_eq!(
+            managed_paths.database,
+            dir.path()
+                .join("profiles")
+                .join(managed.to_string())
+                .join("app.db")
+        );
+
+        let chosen = dir.path().join("chosen.db");
+        registry
+            .set_database_path(legacy_id, Some(chosen.clone()))
+            .unwrap();
+        registry
+            .set_database_path(managed, Some(dir.path().join("managed-copy.db")))
+            .unwrap();
+        let legacy_paths = registry.paths(&registry.profile(legacy_id).unwrap());
+        assert_eq!(legacy_paths.database, chosen);
+        assert_eq!(legacy_paths.root, dir.path());
+        assert!(legacy_paths.database_is_custom);
+        assert!(
+            registry
+                .paths(&registry.profile(managed).unwrap())
+                .database_is_custom
+        );
+    }
+
+    #[test]
+    fn custom_database_paths_must_be_absolute_and_unique() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ProfileRegistry::open(
+            dir.path().into(),
+            dir.path().join("app.db"),
+            Arc::new(Secrets::default()),
+        )
+        .unwrap();
+        let relative = PathBuf::from("relative.db");
+        assert!(registry
+            .create_with_database(
+                "Relative",
+                DEFAULT_PROFILE_AVATAR,
+                None,
+                Some(relative),
+                None
+            )
+            .is_err());
+
+        let chosen = dir.path().join("chosen.db");
+        let first = registry
+            .create_with_database(
+                "First",
+                DEFAULT_PROFILE_AVATAR,
+                None,
+                Some(chosen.clone()),
+                None,
+            )
+            .unwrap()
+            .0
+            .id;
+        let error = registry
+            .create_with_database("Second", DEFAULT_PROFILE_AVATAR, None, Some(chosen), None)
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("belongs to another profile"),
+            "{error}"
+        );
+
+        let inside_profile = registry
+            .paths(&registry.profile(first).unwrap())
+            .root
+            .join("inside.db");
+        fs::create_dir_all(inside_profile.parent().unwrap()).unwrap();
+        let error = registry
+            .create_with_database(
+                "Third",
+                DEFAULT_PROFILE_AVATAR,
+                None,
+                Some(inside_profile),
+                None,
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("outside"), "{error}");
+    }
+
+    #[test]
+    fn resolve_database_selection_reuses_an_owner_and_rejects_profile_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ProfileRegistry::open(
+            dir.path().into(),
+            dir.path().join("app.db"),
+            Arc::new(Secrets::default()),
+        )
+        .unwrap();
+        let a = registry.create("A", DEFAULT_PROFILE_AVATAR).unwrap().id;
+        let b = registry.create("B", DEFAULT_PROFILE_AVATAR).unwrap().id;
+        let paths_a = registry.paths(&registry.profile(a).unwrap());
+        fs::create_dir_all(&paths_a.root).unwrap();
+        fs::write(&paths_a.database, b"A").unwrap();
+
+        match registry
+            .resolve_database_selection(&paths_a.database)
+            .unwrap()
+        {
+            DatabaseSelection::Existing(profile) => assert_eq!(profile.id, a),
+            _ => panic!("a profile database must resolve to its owner"),
+        }
+
+        let paths_b = registry.paths(&registry.profile(b).unwrap());
+        fs::create_dir_all(&paths_b.root).unwrap();
+        let other = paths_b.root.join("notes.txt");
+        fs::write(&other, b"not a database").unwrap();
+        assert!(registry.resolve_database_selection(&other).is_err());
+
+        let free = dir.path().join("free.db");
+        fs::write(&free, b"SQLite format 3\0").unwrap();
+        match registry.resolve_database_selection(&free).unwrap() {
+            DatabaseSelection::Custom(path) => {
+                assert_eq!(path, free.canonicalize().unwrap())
+            }
+            _ => panic!("an unclaimed file must be a new custom location"),
+        }
+    }
+
+    #[test]
+    fn resolve_new_database_path_refuses_existing_files_and_sidecars() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ProfileRegistry::open(
+            dir.path().into(),
+            dir.path().join("app.db"),
+            Arc::new(Secrets::default()),
+        )
+        .unwrap();
+        let destination = dir.path().join("new.db");
+        assert_eq!(
+            registry.resolve_new_database_path(&destination).unwrap(),
+            dir.path().canonicalize().unwrap().join("new.db")
+        );
+        fs::write(&destination, b"x").unwrap();
+        assert!(registry.resolve_new_database_path(&destination).is_err());
+        fs::remove_file(&destination).unwrap();
+        let wal = PathBuf::from(format!("{}-wal", destination.display()));
+        fs::write(&wal, b"x").unwrap();
+        assert!(registry.resolve_new_database_path(&destination).is_err());
+    }
+
+    #[test]
+    fn deleting_a_custom_database_profile_keeps_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ProfileRegistry::open(
+            dir.path().into(),
+            dir.path().join("app.db"),
+            Arc::new(Secrets::default()),
+        )
+        .unwrap();
+        let chosen = dir.path().join("chosen.db");
+        fs::write(&chosen, b"database").unwrap();
+        let id = registry
+            .create_with_database(
+                "Custom",
+                DEFAULT_PROFILE_AVATAR,
+                None,
+                Some(chosen.clone()),
+                None,
+            )
+            .unwrap()
+            .0
+            .id;
+        let root = registry.paths(&registry.profile(id).unwrap()).root;
+        fs::create_dir_all(root.join("backups")).unwrap();
+        registry.begin_delete(id, "Custom", None).unwrap();
+        registry.finish_delete(id).unwrap();
+        assert!(
+            chosen.exists(),
+            "a chosen database file must survive deletion"
+        );
+        assert!(!root.exists(), "the profile's app data must be removed");
+    }
+
+    #[test]
+    fn deleting_a_relocated_legacy_database_keeps_its_file_and_installation_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("app.db");
+        fs::write(&legacy, b"legacy").unwrap();
+        let secrets = Arc::new(Secrets::default());
+        let registry = ProfileRegistry::open(dir.path().into(), legacy, secrets.clone()).unwrap();
+        let id = registry.default_id().unwrap();
+        let chosen = dir.path().join("moved.db");
+        fs::write(&chosen, b"database").unwrap();
+        registry
+            .secret_store(&registry.profile(id).unwrap())
+            .set_secret(DATABASE_KEY_SECRET, "installation-key")
+            .unwrap();
+        registry
+            .set_database_path(id, Some(chosen.clone()))
+            .unwrap();
+        assert_eq!(
+            registry.installation_database_key_hex().unwrap().as_deref(),
+            Some("installation-key"),
+            "moving the legacy database must not change its credential scope"
+        );
+        registry.begin_delete(id, "Personal", None).unwrap();
+        registry.finish_delete(id).unwrap();
+        assert!(
+            chosen.exists(),
+            "the relocated legacy file must survive deletion"
+        );
+    }
+
+    #[test]
+    fn last_profile_id_persists_across_reopen_and_clears_on_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("app.db");
+        let registry = ProfileRegistry::open(
+            dir.path().into(),
+            legacy.clone(),
+            Arc::new(Secrets::default()),
+        )
+        .unwrap();
+        let a = registry.create("A", DEFAULT_PROFILE_AVATAR).unwrap().id;
+        let b = registry.create("B", DEFAULT_PROFILE_AVATAR).unwrap().id;
+        let default = registry.default_id().unwrap();
+        registry.remember_last_profile(a).unwrap();
+        drop(registry);
+
+        let registry =
+            ProfileRegistry::open(dir.path().into(), legacy, Arc::new(Secrets::default())).unwrap();
+        assert_eq!(registry.last_profile_id().unwrap(), Some(a));
+        registry.begin_delete(a, "A", None).unwrap();
+        registry.finish_delete(a).unwrap();
+        assert_eq!(registry.last_profile_id().unwrap(), Some(default));
+        assert!(!registry
+            .list()
+            .unwrap()
+            .iter()
+            .any(|profile| profile.id == a));
+        assert!(registry
+            .list()
+            .unwrap()
+            .iter()
+            .any(|profile| profile.id == b));
+    }
+
+    #[test]
+    fn version_one_registry_upgrades_and_records_version_two() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("app.db");
+        let registry = ProfileRegistry::open(
+            dir.path().into(),
+            legacy.clone(),
+            Arc::new(Secrets::default()),
+        )
+        .unwrap();
+        let id = registry.default_id().unwrap();
+        drop(registry);
+
+        let path = dir.path().join(REGISTRY_FILE);
+        let mut data: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        data["version"] = 1.into();
+        data.as_object_mut().unwrap().remove("lastProfileId");
+        fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+
+        let registry =
+            ProfileRegistry::open(dir.path().into(), legacy, Arc::new(Secrets::default())).unwrap();
+        assert_eq!(registry.list().unwrap().len(), 1);
+        registry.remember_last_profile(id).unwrap();
+        drop(registry);
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["version"], 2);
+        assert_eq!(saved["lastProfileId"], id.to_string());
+    }
+
+    #[test]
+    fn profile_database_keys_are_scoped_away_from_the_installation_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = Arc::new(Secrets::default());
+        let registry =
+            ProfileRegistry::open(dir.path().into(), dir.path().join("app.db"), secrets).unwrap();
+        let chosen = dir.path().join("chosen.db");
+        let id = registry
+            .create_with_database(
+                "Encrypted",
+                DEFAULT_PROFILE_AVATAR,
+                None,
+                Some(chosen),
+                Some("profile-key"),
+            )
+            .unwrap()
+            .0
+            .id;
+        let profile = registry.profile(id).unwrap();
+        assert_eq!(
+            registry
+                .secret_store(&profile)
+                .get_secret(DATABASE_KEY_SECRET)
+                .unwrap()
+                .as_deref(),
+            Some("profile-key")
+        );
+        assert_eq!(registry.installation_database_key_hex().unwrap(), None);
     }
 }
