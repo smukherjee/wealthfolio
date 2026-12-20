@@ -188,6 +188,18 @@ impl SuggestedPayee {
 
 /// The payee [`suggested_payee_name`] proposes, with its grouping key.
 pub fn suggested_payee(text: &str) -> Option<SuggestedPayee> {
+    // UPI narrations are read by their own stable tokens. One that names no
+    // counterparty must not fall through to the card-text rules below: they
+    // would read a UTR, a bank name or a note as a merchant.
+    if let Some(payee) = super::upi::suggested_payee(text) {
+        return Some(SuggestedPayee {
+            name: payee.name,
+            key: payee.key,
+        });
+    }
+    if super::upi::is_upi_text(text) {
+        return None;
+    }
     // A note's tail after ` · ` and anything from a bracket on are the
     // user's or the app's words, not the merchant's, once a merchant was
     // named before them. A bracket before the merchant, as the phone number
@@ -930,5 +942,31 @@ mod tests {
         assert_eq!(found.not_merchants, 0);
         assert_eq!(found.mixed, 0);
         assert_eq!(found.split, 4);
+    }
+
+    #[test]
+    fn upi_narrations_use_their_own_names() {
+        assert_eq!(
+            suggested_payee_name("UPI/P2A/412345678901/SUJOY MUK/HDFC BANK/Rent"),
+            Some("Sujoy Muk".to_string())
+        );
+        assert_eq!(
+            suggested_payee_name("UPI/412345678901/UPI Payment/rahul.k@okaxis/ICICI Bank/ICI1"),
+            Some("Rahul K".to_string())
+        );
+        // A UPI line with no readable counterparty must not fall through to
+        // the card-text rules.
+        assert_eq!(
+            suggested_payee_name("UPI REM 20230120-302083474217 TXN TIME 20:36:46"),
+            None
+        );
+        assert_eq!(
+            suggested_payee_name("UPI/412345678901/UPI/9999054035@ptyes/ICICI Bank/ICI1"),
+            None
+        );
+        assert_eq!(
+            suggested_payee("UPI/P2A/412345678901/SUJOY MUK/HDFC BANK/Rent").map(|payee| payee.key),
+            Some("sujoy muk".to_string())
+        );
     }
 }
