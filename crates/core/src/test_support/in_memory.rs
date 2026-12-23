@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use async_trait::async_trait;
@@ -1174,6 +1175,7 @@ impl LotRepositoryTrait for InMemoryLotRepository {
 pub struct InMemoryQuoteService {
     quotes_by_asset: RwLock<HashMap<String, Vec<Quote>>>,
     assets: HashMap<String, Asset>,
+    auto_refresh_enabled: AtomicBool,
 }
 
 impl InMemoryQuoteService {
@@ -1209,9 +1211,14 @@ impl InMemoryQuoteService {
                 .into_iter()
                 .map(|asset| (asset.id.clone(), asset))
                 .collect(),
+            auto_refresh_enabled: AtomicBool::new(true),
         };
         service.add_quotes(quotes);
         service
+    }
+
+    pub fn set_auto_refresh_enabled(&self, enabled: bool) {
+        self.auto_refresh_enabled.store(enabled, Ordering::Relaxed);
     }
 
     /// Adds observations, replacing any existing one for the same asset and day.
@@ -1522,6 +1529,14 @@ impl QuoteServiceTrait for InMemoryQuoteService {
         end: NaiveDate,
     ) -> Result<Vec<Quote>> {
         self.get_quotes_in_range(&HashSet::from([asset_id.to_string()]), start, end)
+    }
+
+    fn is_auto_refresh_enabled(&self) -> bool {
+        self.auto_refresh_enabled.load(Ordering::Relaxed)
+    }
+
+    fn set_auto_refresh_enabled(&self, enabled: bool) {
+        self.auto_refresh_enabled.store(enabled, Ordering::Relaxed);
     }
 
     async fn sync(&self, _mode: SyncMode, _asset_ids: Option<Vec<String>>) -> Result<SyncResult> {

@@ -66,6 +66,25 @@ async fn get_market_data_provider_settings(
     Ok(Json(infos))
 }
 
+async fn get_market_data_auto_refresh(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<bool>> {
+    Ok(Json(state.quote_service.is_auto_refresh_enabled()))
+}
+
+#[derive(serde::Deserialize)]
+struct AutoRefreshBody {
+    enabled: bool,
+}
+
+async fn set_market_data_auto_refresh(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<AutoRefreshBody>,
+) -> ApiResult<StatusCode> {
+    state.quote_service.set_auto_refresh_enabled(body.enabled);
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(serde::Deserialize)]
 struct ProviderUpdateBody {
     #[serde(rename = "providerId")]
@@ -372,6 +391,10 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/market-data/quotes/import", post(import_quotes_csv))
         .route("/market-data/sync/history", post(sync_history_quotes))
         .route("/market-data/sync", post(sync_market_data))
+        .route(
+            "/market-data/auto-refresh",
+            get(get_market_data_auto_refresh).put(set_market_data_auto_refresh),
+        )
 }
 
 #[cfg(test)]

@@ -557,6 +557,8 @@ pub fn run() {
             commands::market_data::resolve_symbol_quote,
             commands::market_data::synch_quotes,
             commands::market_data::sync_market_data,
+            commands::market_data::get_market_data_auto_refresh,
+            commands::market_data::set_market_data_auto_refresh,
             commands::market_data::reset_provider_history,
             commands::market_data::reset_all_provider_history,
             commands::market_data::update_quote,

@@ -196,6 +196,11 @@ pub struct PortfolioCoordinator {
     job: tokio::sync::Mutex<()>,
 }
 
+fn market_sync_allowed(mode: &MarketSyncMode, auto_refresh_enabled: bool) -> bool {
+    mode.requires_sync()
+        && (auto_refresh_enabled || !matches!(mode, MarketSyncMode::Incremental { .. }))
+}
+
 impl PortfolioCoordinator {
     pub fn new(deps: CoordinatorDeps) -> Self {
         Self {
@@ -300,8 +305,13 @@ impl PortfolioCoordinator {
             }
         }
         let mut report = PortfolioJobReport::default();
-        if request.market_sync.requires_sync() {
+        if market_sync_allowed(
+            &request.market_sync,
+            self.deps.sources.quotes.is_auto_refresh_enabled(),
+        ) {
             report.market_sync = Some(self.market_sync(&request.market_sync, observer).await);
+        } else if request.market_sync.requires_sync() {
+            info!("Automatic market-data refresh is disabled; using cached quotes");
         }
         observer.update_started();
         match self.execute(request).await {

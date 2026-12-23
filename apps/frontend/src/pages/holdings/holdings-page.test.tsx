@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   useAccounts: vi.fn(),
   useHoldingsWithClosedProbe: vi.fn(),
   alternativeHoldings: [] as AlternativeAssetHolding[],
+  autoRefreshEnabled: true,
+  refresh: vi.fn(),
+  setAutoRefresh: vi.fn(),
 }));
 
 vi.mock("@/hooks/use-accounts", () => ({ useAccounts: mocks.useAccounts }));
@@ -22,6 +25,21 @@ vi.mock("@/hooks/use-alternative-assets", () => ({
 }));
 vi.mock("@/hooks/use-calculate-portfolio", () => ({
   useUpdatePortfolioMutation: () => ({ mutate: vi.fn() }),
+}));
+vi.mock("@/hooks/use-market-data-auto-refresh", () => ({
+  useMarketDataAutoRefresh: () => ({
+    enabled: mocks.autoRefreshEnabled,
+    isLoading: false,
+    isSaving: false,
+    setEnabled: mocks.setAutoRefresh,
+  }),
+}));
+vi.mock("@/hooks/use-market-data-refresh-action", () => ({
+  useMarketDataRefreshAction: () => ({
+    autoRefreshEnabled: mocks.autoRefreshEnabled,
+    isPending: false,
+    refresh: mocks.refresh,
+  }),
 }));
 vi.mock("@/hooks/use-platform", () => ({ useIsMobileViewport: () => false }));
 vi.mock("@/lib/settings-provider", () => ({
@@ -111,6 +129,11 @@ const manualAccount = {
 };
 
 const initialState = useAccountScopeStore.getState();
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.autoRefreshEnabled = true;
+});
 
 function renderPage() {
   return render(

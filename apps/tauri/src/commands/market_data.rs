@@ -92,6 +92,22 @@ pub async fn search_symbol(
 }
 
 #[tauri::command]
+pub async fn get_market_data_auto_refresh(state: ProfileAccess) -> Result<bool, String> {
+    let context = state.context()?;
+    Ok(context.quote_service().is_auto_refresh_enabled())
+}
+
+#[tauri::command]
+pub async fn set_market_data_auto_refresh(
+    enabled: bool,
+    state: ProfileAccess,
+) -> Result<(), String> {
+    let context = state.context()?;
+    context.quote_service().set_auto_refresh_enabled(enabled);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn sync_market_data(
     asset_ids: Option<Vec<String>>,
     refetch_all: bool,

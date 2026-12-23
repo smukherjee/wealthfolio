@@ -1,4 +1,5 @@
 import { ExternalLink } from "@/components/external-link";
+import { MarketDataRefreshToggle } from "@/components/market-data-refresh-toggle";
 import {
   getProviderDescription,
   getProviderCoverage,
@@ -47,10 +48,8 @@ import { SettingsList, SettingsListMedia, SettingsListRow } from "@/components/s
 import { SettingsHeader } from "../settings-header";
 
 import { getAssets, getSecret, type MarketDataProviderSetting } from "@/adapters";
-import {
-  useRecalculatePortfolioMutation,
-  useUpdatePortfolioMutation,
-} from "@/hooks/use-calculate-portfolio";
+import { useRecalculatePortfolioMutation } from "@/hooks/use-calculate-portfolio";
+import { useMarketDataRefreshAction } from "@/hooks/use-market-data-refresh-action";
 import {
   useCustomProviders,
   useDeleteCustomProvider,
@@ -769,7 +768,7 @@ export default function MarketDataSettingsPage() {
   const { mutate: updateSettings, mutateAsync: updateSettingsAsync } =
     useUpdateMarketDataProviderSettings();
   const isSavingProvider = useIsSavingProviderSettings();
-  const { mutate: updatePortfolio, isPending: isUpdating } = useUpdatePortfolioMutation();
+  const refreshAction = useMarketDataRefreshAction();
   const { mutate: recalculatePortfolio, isPending: isRecalculating } =
     useRecalculatePortfolioMutation();
   const { data: customProviders = [] } = useCustomProviders();
@@ -966,6 +965,7 @@ export default function MarketDataSettingsPage() {
         actionsInline
       >
         <div className="flex items-center gap-2">
+          <MarketDataRefreshToggle />
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -1018,25 +1018,35 @@ export default function MarketDataSettingsPage() {
           <Button
             size="icon"
             className="sm:hidden"
-            disabled={isUpdating}
-            onClick={() => updatePortfolio()}
-            aria-label={t("settings:market_data_page.update_aria")}
+            disabled={refreshAction.isPending}
+            onClick={refreshAction.refresh}
+            aria-label={
+              refreshAction.autoRefreshEnabled
+                ? t("settings:market_data_page.update_aria")
+                : t("settings:market_data_page.fetch_all_data")
+            }
           >
-            {isUpdating ? <Spinner className="h-4 w-4" /> : <Icons.Refresh className="h-4 w-4" />}
+            {refreshAction.isPending ? (
+              <Spinner className="h-4 w-4" />
+            ) : (
+              <Icons.Refresh className="h-4 w-4" />
+            )}
           </Button>
 
           <Button
             size="sm"
             className="hidden sm:inline-flex"
-            disabled={isUpdating}
-            onClick={() => updatePortfolio()}
+            disabled={refreshAction.isPending}
+            onClick={refreshAction.refresh}
           >
-            {isUpdating ? (
+            {refreshAction.isPending ? (
               <Spinner className="me-2 h-4 w-4" />
             ) : (
               <Icons.Refresh className="me-2 h-4 w-4" />
             )}
-            {t("settings:market_data_page.update")}
+            {refreshAction.autoRefreshEnabled
+              ? t("settings:market_data_page.update")
+              : t("settings:market_data_page.fetch_all_data")}
           </Button>
         </div>
       </SettingsHeader>

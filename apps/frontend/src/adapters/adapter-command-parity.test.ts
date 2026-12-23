@@ -316,6 +316,33 @@ describe("adapter command parity", () => {
     expect(missing).toEqual([]);
   });
 
+  it("routes the runtime price-refresh preference", async () => {
+    let mock = stubFetch(false);
+    expect(await invoke("get_market_data_auto_refresh")).toBe(false);
+    expect(lastCall(mock)).toEqual({
+      url: "/api/v1/market-data/auto-refresh",
+      method: "GET",
+      body: undefined,
+    });
+
+    mock = stubFetch(null);
+    await invoke("set_market_data_auto_refresh", { enabled: false });
+    expect(lastCall(mock)).toEqual({
+      url: "/api/v1/market-data/auto-refresh",
+      method: "PUT",
+      body: JSON.stringify({ enabled: false }),
+    });
+  });
+
+  it("omits the asset filter for a full market-data fetch", async () => {
+    const mock = stubFetch(null);
+    await invoke("sync_market_data", { assetIds: undefined, refetchAll: true });
+    const { url, method, body } = lastCall(mock);
+    expect(url).toBe("/api/v1/market-data/sync");
+    expect(method).toBe("POST");
+    expect(JSON.parse(body as string)).toEqual({ refetchAll: true });
+  });
+
   it("preserves explicit Connect rebind confirmation in the web request", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
       new Response("null", {

@@ -3,17 +3,16 @@ import {
   spendingEntryNavigationOptions,
 } from "@/features/spending/lib/activity-entry";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
+import { MarketDataRefreshToggle } from "@/components/market-data-refresh-toggle";
 import { syncService } from "@/features/devices-sync";
 import { useSyncStatus } from "@/features/devices-sync/hooks";
 import { SyncStates } from "@/features/devices-sync/types";
 import { useSyncBrokerData } from "@/features/wealthfolio-connect/hooks";
 import { hasBrokerSync } from "@/features/wealthfolio-connect";
 import { useWealthfolioConnect } from "@/features/wealthfolio-connect/providers/wealthfolio-connect-provider";
-import {
-  useRecalculatePortfolioMutation,
-  useUpdatePortfolioMutation,
-} from "@/hooks/use-calculate-portfolio";
+import { useRecalculatePortfolioMutation } from "@/hooks/use-calculate-portfolio";
 import { useRefreshHealthStatus } from "@/hooks/use-health";
+import { useMarketDataRefreshAction } from "@/hooks/use-market-data-refresh-action";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { useMemo, useState } from "react";
@@ -43,7 +42,7 @@ export function DashboardActions({
   const [open, setOpen] = useState(false);
 
   // Portfolio update mutations
-  const updatePortfolioMutation = useUpdatePortfolioMutation();
+  const refreshAction = useMarketDataRefreshAction();
   const recalculatePortfolioMutation = useRecalculatePortfolioMutation();
   const refreshHealthStatus = useRefreshHealthStatus();
 
@@ -161,8 +160,10 @@ export function DashboardActions({
             : []),
           {
             icon: Icons.Refresh,
-            label: t("dashboard:actions.update_prices"),
-            onClick: () => updatePortfolioMutation.mutate(),
+            label: refreshAction.autoRefreshEnabled
+              ? t("dashboard:actions.update_prices")
+              : t("settings:market_data_page.fetch_all_data"),
+            onClick: refreshAction.refresh,
           },
           ...(view === "investments"
             ? [
@@ -198,26 +199,30 @@ export function DashboardActions({
     showSyncAction,
     showDeviceSyncAction,
     syncBrokerData,
-    updatePortfolioMutation,
+    refreshAction.autoRefreshEnabled,
+    refreshAction.refresh,
     recalculatePortfolioMutation,
     refreshHealthStatus,
   ]);
 
   return (
-    <ActionPalette
-      open={open}
-      onOpenChange={setOpen}
-      groups={groups}
-      trigger={
-        <Button
-          variant="secondary"
-          size="icon-xs"
-          className="rounded-full"
-          aria-label={t("common:layout.more_options")}
-        >
-          <Icons.DotsThreeVertical className="size-5" weight="fill" />
-        </Button>
-      }
-    />
+    <div className="flex items-center gap-3">
+      {view !== "spending" && <MarketDataRefreshToggle />}
+      <ActionPalette
+        open={open}
+        onOpenChange={setOpen}
+        groups={groups}
+        trigger={
+          <Button
+            variant="secondary"
+            size="icon-xs"
+            className="rounded-full"
+            aria-label={t("common:layout.more_options")}
+          >
+            <Icons.DotsThreeVertical className="size-5" weight="fill" />
+          </Button>
+        }
+      />
+    </div>
   );
 }

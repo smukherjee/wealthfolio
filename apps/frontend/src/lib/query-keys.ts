@@ -89,6 +89,7 @@ export const QueryKeys = {
   // Market Data Providers
   MARKET_DATA_PROVIDERS: "marketDataProviders",
   MARKET_DATA_PROVIDER_SETTINGS: "marketDataProviderSettings",
+  MARKET_DATA_AUTO_REFRESH: "marketDataAutoRefresh",
   CUSTOM_PROVIDERS: "CUSTOM_PROVIDERS",
 
   // AI Providers

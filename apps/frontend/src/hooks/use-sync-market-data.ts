@@ -10,13 +10,13 @@ export function useSyncMarketDataMutation(refetchAll = false, refetchRecentDays?
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (assetIds: string[]) => {
+    mutationFn: async (assetIds: string[] | undefined) => {
       await syncMarketData(assetIds, refetchAll, refetchRecentDays);
     },
     onSuccess: (_data, assetIds) => {
       queryClient.invalidateQueries({ queryKey: [QueryKeys.QUOTE_HISTORY] });
       queryClient.invalidateQueries({ queryKey: [QueryKeys.LATEST_QUOTES] });
-      for (const assetId of assetIds) {
+      for (const assetId of assetIds ?? []) {
         queryClient.invalidateQueries({ queryKey: [QueryKeys.ASSET_DATA, assetId] });
       }
       invalidatePerformanceCaches(queryClient);

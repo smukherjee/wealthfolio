@@ -16,6 +16,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { SwipablePage, SwipablePageView } from "@/components/page";
 import { AccountScopeSelector } from "@/components/account-filter-selector";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
+import { MarketDataRefreshToggle } from "@/components/market-data-refresh-toggle";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useAccountScopeStore } from "@/lib/account-scope-store";
 import { useHoldingsWithClosedProbe } from "@/hooks/use-holdings";
@@ -66,7 +67,7 @@ import {
   type LinkedLiability,
 } from "@/pages/asset/alternative-assets";
 import { ClassificationSheet } from "@/components/classification/classification-sheet";
-import { useUpdatePortfolioMutation } from "@/hooks/use-calculate-portfolio";
+import { useMarketDataRefreshAction } from "@/hooks/use-market-data-refresh-action";
 import { useSettingsContext } from "@/lib/settings-provider";
 import type { LoanSetup } from "@/adapters/shared/alternative-assets";
 
@@ -169,7 +170,7 @@ export const HoldingsPage = () => {
   const [modalDefaultKind, setModalDefaultKind] = useState<AlternativeAssetKind | undefined>(
     undefined,
   );
-  const updatePortfolioMutation = useUpdatePortfolioMutation();
+  const refreshAction = useMarketDataRefreshAction();
 
   const handleAccountScopeChange = useCallback(
     (filter: AccountScope) => {
@@ -444,13 +445,15 @@ export const HoldingsPage = () => {
           },
           {
             icon: Icons.Refresh,
-            label: t("holdings:update_prices"),
-            onClick: () => updatePortfolioMutation.mutate(),
+            label: refreshAction.autoRefreshEnabled
+              ? t("holdings:update_prices")
+              : t("settings:market_data_page.fetch_all_data"),
+            onClick: refreshAction.refresh,
           },
         ],
       },
     ],
-    [navigate, updatePortfolioMutation, t],
+    [navigate, refreshAction.autoRefreshEnabled, refreshAction.refresh, t],
   );
 
   // Investments content
@@ -673,6 +676,7 @@ export const HoldingsPage = () => {
   const sharedActions = useMemo(
     () => (
       <>
+        <MarketDataRefreshToggle />
         {!hasMobileInvestmentsToolbar && (
           <AccountScopeSelector value={accountFilter} onChange={handleAccountScopeChange} />
         )}

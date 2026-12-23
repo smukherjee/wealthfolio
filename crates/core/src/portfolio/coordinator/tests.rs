@@ -219,6 +219,55 @@ fn request() -> PortfolioJobRequest {
 // SQL trigger writes (rules §5, pinned by the storage tests) and check the job
 // does what the marker asks.
 
+#[test]
+fn manual_refresh_override_only_suppresses_incremental_sync() {
+    assert!(!market_sync_allowed(
+        &MarketSyncMode::Incremental { asset_ids: None },
+        false
+    ));
+    assert!(!market_sync_allowed(&MarketSyncMode::None, false));
+    assert!(market_sync_allowed(
+        &MarketSyncMode::BackfillHistory {
+            asset_ids: None,
+            days: 1825,
+        },
+        false
+    ));
+    assert!(market_sync_allowed(
+        &MarketSyncMode::RefetchRecent {
+            asset_ids: None,
+            days: 30,
+        },
+        false
+    ));
+    assert!(market_sync_allowed(
+        &MarketSyncMode::Incremental { asset_ids: None },
+        true
+    ));
+}
+
+#[tokio::test]
+async fn manual_refresh_override_skips_sync_and_finishes_the_job() {
+    let h = harness(scenario("NOM-TRADE-01").facts()).await;
+    h.quote_service.set_auto_refresh_enabled(false);
+
+    let report = h
+        .coordinator
+        .run_job(
+            PortfolioJobRequest {
+                market_sync: MarketSyncMode::Incremental { asset_ids: None },
+                ..request()
+            },
+            &SilentObserver,
+        )
+        .await
+        .unwrap();
+
+    // The in-memory sync method panics if this job calls it.
+    assert!(report.market_sync.is_none());
+    assert!(report.failures.is_empty());
+}
+
 #[tokio::test]
 async fn an_account_arriving_after_its_snapshot_is_projected() {
     let mut facts = scenario("EDGE-MIX-02").facts();

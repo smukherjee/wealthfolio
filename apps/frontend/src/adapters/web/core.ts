@@ -187,6 +187,8 @@ export const COMMANDS: CommandMap = {
   },
   reset_provider_history: { method: "POST", path: "/market-data/quotes" },
   sync_market_data: { method: "POST", path: "/market-data/sync" },
+  get_market_data_auto_refresh: { method: "GET", path: "/market-data/auto-refresh" },
+  set_market_data_auto_refresh: { method: "PUT", path: "/market-data/auto-refresh" },
   // Secrets
   set_secret: { method: "POST", path: "/secrets" },
   get_secret: { method: "GET", path: "/secrets" },
@@ -961,6 +963,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     case "get_exchanges":
+    case "get_market_data_auto_refresh":
     case "synch_quotes":
       break;
     case "search_activities": {
@@ -1284,7 +1287,8 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       url += `/${encodeURIComponent(assetId)}/reset`;
       break;
     }
-    case "sync_market_data": {
+    case "sync_market_data":
+    case "set_market_data_auto_refresh": {
       body = JSON.stringify(payload);
       break;
     }

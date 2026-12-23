@@ -12,6 +12,7 @@ use chrono::{Duration, NaiveDate, TimeZone, Utc};
 use log::{debug, info, warn};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -688,6 +689,15 @@ pub trait QuoteServiceTrait: Send + Sync {
     // Sync Operations (via QuoteSyncService)
     // =========================================================================
 
+    /// Whether portfolio-driven incremental jobs may fetch market data.
+    /// Test doubles without a runtime override retain the existing behavior.
+    fn is_auto_refresh_enabled(&self) -> bool {
+        true
+    }
+
+    /// Set the runtime override. Test doubles without controls can ignore it.
+    fn set_auto_refresh_enabled(&self, _enabled: bool) {}
+
     /// Perform quote synchronization with the specified mode and optional asset filter.
     ///
     /// # Arguments
@@ -851,6 +861,8 @@ where
     /// Sync service.
     #[allow(clippy::type_complexity)]
     sync_service: Arc<RwLock<Option<Arc<QuoteSyncService<Q, S, A, R>>>>>,
+    /// Session-only override for automatic portfolio-driven quote refreshes.
+    auto_refresh_enabled: AtomicBool,
     /// Domain event sink for quote imports.
     event_sink: Arc<dyn DomainEventSink>,
 }
@@ -993,6 +1005,7 @@ where
             secret_store,
             custom_provider_repo,
             sync_service: Arc::new(RwLock::new(Some(Arc::new(sync_service)))),
+            auto_refresh_enabled: AtomicBool::new(true),
             event_sink: Arc::new(NoOpDomainEventSink),
         })
     }
@@ -1018,6 +1031,17 @@ where
             ));
         }
         extra
+    }
+
+    /// Whether automatic portfolio-driven quote refreshes are enabled for this runtime.
+    pub fn is_auto_refresh_enabled(&self) -> bool {
+        self.auto_refresh_enabled.load(Ordering::Relaxed)
+    }
+
+    /// Temporarily enable or disable automatic quote refreshes for this runtime.
+    /// Explicit full-history and recent-window fetches do not use this setting.
+    pub fn set_auto_refresh_enabled(&self, enabled: bool) {
+        self.auto_refresh_enabled.store(enabled, Ordering::Relaxed);
     }
 
     /// Refresh the market data client (e.g., after provider settings change).
@@ -2217,6 +2241,14 @@ where
         Ok(result)
     }
 
+    fn is_auto_refresh_enabled(&self) -> bool {
+        QuoteService::is_auto_refresh_enabled(self)
+    }
+
+    fn set_auto_refresh_enabled(&self, enabled: bool) {
+        QuoteService::set_auto_refresh_enabled(self, enabled);
+    }
+
     async fn sync(&self, mode: SyncMode, asset_ids: Option<Vec<String>>) -> Result<SyncResult> {
         let sync_service = self.get_sync_service().await?;
         sync_service.sync(mode, asset_ids).await
@@ -3188,6 +3220,31 @@ mod tests {
             long_name: "Example".to_string(),
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn auto_refresh_override_survives_market_client_refresh() {
+        let service = QuoteService::new(
+            Arc::new(NoopQuoteStore),
+            Arc::new(MockSyncStateStore {
+                provider_sync_stats: vec![],
+                with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
+                states: Arc::new(Mutex::new(HashMap::new())),
+            }),
+            Arc::new(MockProviderSettingsStore { providers: vec![] }),
+            Arc::new(NoopAssetRepository),
+            Arc::new(NoopActivityRepository),
+            Arc::new(MockSecretStore),
+        )
+        .await
+        .unwrap();
+
+        assert!(QuoteServiceTrait::is_auto_refresh_enabled(&service));
+        QuoteServiceTrait::set_auto_refresh_enabled(&service, false);
+        assert!(!QuoteServiceTrait::is_auto_refresh_enabled(&service));
+        service.refresh_client().await.unwrap();
+        assert!(!QuoteServiceTrait::is_auto_refresh_enabled(&service));
     }
 
     /// #2405: the local search matches substrings of symbols and names, so "A"

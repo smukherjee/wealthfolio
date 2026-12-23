@@ -24,6 +24,9 @@ const hookMocks = vi.hoisted(() => ({
   useUpdateCustomProvider: vi.fn(),
   useUpdateMarketDataProviderSettings: vi.fn(),
   useUpdatePortfolioMutation: vi.fn(),
+  autoRefreshEnabled: true,
+  refresh: vi.fn(),
+  setAutoRefresh: vi.fn(),
 }));
 
 vi.mock("@/adapters", () => ({
@@ -55,6 +58,23 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => ({
 vi.mock("@/hooks/use-calculate-portfolio", () => ({
   useRecalculatePortfolioMutation: hookMocks.useRecalculatePortfolioMutation,
   useUpdatePortfolioMutation: hookMocks.useUpdatePortfolioMutation,
+}));
+
+vi.mock("@/hooks/use-market-data-auto-refresh", () => ({
+  useMarketDataAutoRefresh: () => ({
+    enabled: hookMocks.autoRefreshEnabled,
+    isLoading: false,
+    isSaving: false,
+    setEnabled: hookMocks.setAutoRefresh,
+  }),
+}));
+
+vi.mock("@/hooks/use-market-data-refresh-action", () => ({
+  useMarketDataRefreshAction: () => ({
+    autoRefreshEnabled: hookMocks.autoRefreshEnabled,
+    isPending: false,
+    refresh: hookMocks.refresh,
+  }),
 }));
 
 vi.mock("@/hooks/use-custom-providers", () => ({
@@ -140,6 +160,7 @@ async function openProviderSettings(): Promise<HTMLInputElement> {
 describe("MarketDataSettingsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    hookMocks.autoRefreshEnabled = true;
     hookMocks.useMarketDataProviderSettings.mockReturnValue({
       data: [marketDataProvider()],
       isLoading: false,

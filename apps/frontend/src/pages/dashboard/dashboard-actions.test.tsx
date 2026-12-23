@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   rebuild: vi.fn(),
   refreshHealth: vi.fn(),
+  autoRefreshEnabled: true,
+  setAutoRefresh: vi.fn(),
 }));
 vi.mock("react-router-dom", () => ({
   useNavigate: () => mocks.navigate,
@@ -31,6 +33,21 @@ vi.mock("@/hooks/use-calculate-portfolio", () => ({
   useRecalculatePortfolioMutation: () => ({ mutate: mocks.rebuild }),
 }));
 vi.mock("@/hooks/use-health", () => ({ useRefreshHealthStatus: () => mocks.refreshHealth }));
+vi.mock("@/hooks/use-market-data-auto-refresh", () => ({
+  useMarketDataAutoRefresh: () => ({
+    enabled: mocks.autoRefreshEnabled,
+    isLoading: false,
+    isSaving: false,
+    setEnabled: mocks.setAutoRefresh,
+  }),
+}));
+vi.mock("@/hooks/use-market-data-refresh-action", () => ({
+  useMarketDataRefreshAction: () => ({
+    autoRefreshEnabled: mocks.autoRefreshEnabled,
+    isPending: false,
+    refresh: mocks.update,
+  }),
+}));
 vi.mock("@/features/devices-sync", () => ({ syncService: {} }));
 vi.mock("@/features/devices-sync/hooks", () => ({
   useSyncStatus: () => ({ syncState: "disabled" }),
@@ -43,7 +60,10 @@ vi.mock("@/features/wealthfolio-connect/providers/wealthfolio-connect-provider",
   useWealthfolioConnect: () => ({ isEnabled: false, isConnected: false }),
 }));
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.autoRefreshEnabled = true;
+});
 
 it("exposes comparison as a checked Spending action without navigating", () => {
   const toggle = vi.fn();
@@ -75,6 +95,14 @@ it("opens asset management from Net Worth and omits full-history refresh", () =>
   expect(mocks.update).toHaveBeenCalledOnce();
   expect(mocks.refreshHealth).toHaveBeenCalledOnce();
   expect(mocks.navigate).toHaveBeenLastCalledWith("/health");
+});
+
+it("offers a full data fetch while automatic prices are paused", () => {
+  mocks.autoRefreshEnabled = false;
+  render(<DashboardActions />);
+  expect(screen.queryByRole("button", { name: "Update prices" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Fetch all data" }));
+  expect(mocks.update).toHaveBeenCalledOnce();
 });
 
 it("preserves the Investments menu", () => {

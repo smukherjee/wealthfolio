@@ -33,6 +33,14 @@ export const syncHistoryQuotes = async (): Promise<void> => {
   }
 };
 
+export const getMarketDataAutoRefresh = async (): Promise<boolean> => {
+  return invoke<boolean>("get_market_data_auto_refresh");
+};
+
+export const setMarketDataAutoRefresh = async (enabled: boolean): Promise<void> => {
+  return invoke<void>("set_market_data_auto_refresh", { enabled });
+};
+
 export const getAssetProfile = async (assetId: string): Promise<Asset> => {
   try {
     return await invoke<Asset>("get_asset_profile", { assetId });
@@ -108,7 +116,7 @@ export const updateQuote = async (symbol: string, quote: Quote): Promise<void> =
 };
 
 export const syncMarketData = async (
-  assetIds: string[],
+  assetIds: string[] | undefined,
   refetchAll: boolean,
   refetchRecentDays?: number,
 ): Promise<void> => {
