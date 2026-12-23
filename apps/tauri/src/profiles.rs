@@ -666,6 +666,18 @@ fn database_error_code(message: &str) -> &'static str {
         || message.contains("pending wal")
     {
         "PROFILE_DATABASE_BUSY"
+    } else if message.contains("permission denied")
+        || message.contains("access denied")
+        || message.contains("read-only")
+        || message.contains("not enough free space")
+        || message.contains("disk is full")
+        || message.contains("no space left")
+        || message.contains("failed to copy database")
+        || message.contains("failed to attach copy target")
+        || message.contains("cannot move the database")
+        || message.contains("cannot create a database")
+    {
+        "PROFILE_DATABASE_WRITE"
     } else {
         "PROFILE_DATABASE_INVALID"
     }
@@ -863,7 +875,16 @@ pub async fn change_profile_database(
     };
     let source_path = PathBuf::from(source.path());
     let source_key = source.key().cloned();
-    let source_key_hex = source_key.as_ref().map(|key| key.as_hex().to_string());
+    // A plaintext profile can still retain the key that encrypted an earlier copy.
+    let retained_key = match profile.retained_key() {
+        Ok(key) => key,
+        Err(error) => {
+            log::warn!("Could not read the profile database key: {error}");
+            None
+        }
+    };
+    let profile_key = retained_key.or_else(|| source_key.clone());
+    let profile_key_hex = profile_key.as_ref().map(|key| key.as_hex().to_string());
     let registry = state.registry.clone();
     let profile_is_legacy = registry
         .profile(profile_id)
@@ -913,7 +934,7 @@ pub async fn change_profile_database(
     // Inspect an existing destination before stopping the live database.
     let destination_key_hex = match mode {
         Mode::UseExisting => {
-            let opened_with_profile_key = match source_key.as_ref() {
+            let opened_with_profile_key = match profile_key.as_ref() {
                 Some(key) => db::inspect_existing_database(&destination, Some(key.clone())).ok(),
                 None => None,
             };
@@ -938,8 +959,8 @@ pub async fn change_profile_database(
                     "PROFILE_DATABASE_ENCRYPTED: This database needs its original installation key."
                         .to_string()
                 })?;
-                if let Some(source_hex) = source_key_hex.as_deref() {
-                    if source_hex != key_hex {
+                if let Some(profile_hex) = profile_key_hex.as_deref() {
+                    if profile_hex != key_hex {
                         return Err(
                             "PROFILE_DATABASE_ENCRYPTED: This database uses a different encryption key. Switch to the profile that owns it, or restore a backup."
                                 .into(),
@@ -1979,6 +2000,10 @@ mod database_location_tests {
             (
                 "This database has pending WAL data.",
                 "PROFILE_DATABASE_BUSY",
+            ),
+            (
+                "Cannot move the database: Permission denied.",
+                "PROFILE_DATABASE_WRITE",
             ),
             (
                 "The selected file is not a supported Wealthfolio database.",

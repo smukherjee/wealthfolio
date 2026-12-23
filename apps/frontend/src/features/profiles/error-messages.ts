@@ -57,6 +57,8 @@ export function profileErrorMessage(error: unknown, t: TFunction<"common">): str
       return t("profiles.errors.databaseMissing");
     case "PROFILE_DATABASE_BUSY":
       return t("profiles.errors.databaseBusy");
+    case "PROFILE_DATABASE_WRITE":
+      return t("profiles.errors.databaseWrite");
     case "PROFILE_DATABASE_INVALID":
       return t("profiles.errors.databaseInvalid");
     case "PROFILE_INVALID":

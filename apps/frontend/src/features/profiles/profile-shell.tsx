@@ -663,7 +663,7 @@ export function ProfileShell({ children }: { children: ReactNode }) {
     const path =
       databaseMode === "existing"
         ? await openDatabaseFileDialog()
-        : await pickDatabaseDestination();
+        : await pickDatabaseDestination("app.db");
     if (!path) return;
     setDatabaseBusy(true);
     setError("");
@@ -690,17 +690,12 @@ export function ProfileShell({ children }: { children: ReactNode }) {
     }
   }
 
-  function databaseFolder(path: string) {
-    const separator = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-    return separator > 0 ? path.slice(0, separator) : undefined;
-  }
-
   async function pickDatabaseChange(mode: ProfileDatabaseMode) {
     if (!databaseLocation) return;
     const path =
       mode === "useExisting"
         ? await openDatabaseFileDialog()
-        : await pickDatabaseDestination(databaseFolder(databaseLocation.path));
+        : await pickDatabaseDestination(databaseLocation.path);
     if (!path) return;
     setDatabaseBusy(true);
     setError("");

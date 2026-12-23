@@ -528,7 +528,8 @@
       "databaseLocation": "Wähle eine Datenbankdatei außerhalb der Datenordner der Profile.",
       "databaseMissing": "Die Datenbankdatei existiert nicht. Verschiebe sie zurück oder wähle einen anderen Speicherort.",
       "databaseBusy": "Die Datenbank wird verwendet. Schließe die andere App und versuche es erneut.",
-      "databaseInvalid": "Diese Datei ist keine unterstützte Wealthfolio-Datenbank."
+      "databaseInvalid": "Diese Datei ist keine unterstützte Wealthfolio-Datenbank.",
+      "databaseWrite": "Wealthfolio konnte an diesem Speicherort nicht schreiben. Wähle einen Ordner mit Schreibzugriff und versuche es erneut."
     },
     "continueWith": "Weiter mit {{name}}",
     "openDatabaseFile": "Datenbankdatei öffnen…",

@@ -528,7 +528,8 @@
       "databaseLocation": "請選擇設定檔資料夾之外的資料庫檔案。",
       "databaseMissing": "資料庫檔案不存在。請將其移回原處或選擇其他位置。",
       "databaseBusy": "資料庫正在使用中。請關閉其他應用程式後再試。",
-      "databaseInvalid": "該檔案不是支援的 Wealthfolio 資料庫。"
+      "databaseInvalid": "該檔案不是支援的 Wealthfolio 資料庫。",
+      "databaseWrite": "無法寫入該位置。請選擇有寫入權限的資料夾後再試。"
     },
     "continueWith": "繼續使用 {{name}}",
     "openDatabaseFile": "開啟資料庫檔案…",

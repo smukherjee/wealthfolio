@@ -519,7 +519,8 @@
       "databaseLocation": "请选择配置文件数据文件夹之外的数据库文件。",
       "databaseMissing": "数据库文件不存在。请将其移回原处或选择其他位置。",
       "databaseBusy": "数据库正在使用中。请关闭其他应用后重试。",
-      "databaseInvalid": "该文件不是受支持的 Wealthfolio 数据库。"
+      "databaseInvalid": "该文件不是受支持的 Wealthfolio 数据库。",
+      "databaseWrite": "无法写入该位置。请选择有写入权限的文件夹后重试。"
     },
     "continueWith": "继续使用 {{name}}",
     "openDatabaseFile": "打开数据库文件…",

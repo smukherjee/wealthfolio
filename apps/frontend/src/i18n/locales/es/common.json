@@ -543,7 +543,8 @@
       "databaseLocation": "Elige un archivo de base de datos fuera de las carpetas de datos de los perfiles.",
       "databaseMissing": "El archivo de base de datos no existe. Muévelo de vuelta o elige otra ubicación.",
       "databaseBusy": "La base de datos está en uso. Cierra la otra aplicación e inténtalo de nuevo.",
-      "databaseInvalid": "Ese archivo no es una base de datos de Wealthfolio compatible."
+      "databaseInvalid": "Ese archivo no es una base de datos de Wealthfolio compatible.",
+      "databaseWrite": "Wealthfolio no pudo escribir en esa ubicación. Elige una carpeta en la que puedas escribir e inténtalo de nuevo."
     },
     "continueWith": "Continuar con {{name}}",
     "openDatabaseFile": "Abrir archivo de base de datos…",

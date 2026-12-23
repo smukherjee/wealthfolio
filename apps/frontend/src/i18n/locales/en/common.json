@@ -528,7 +528,8 @@
       "databaseLocation": "Choose a database file outside the profiles' data folders.",
       "databaseMissing": "The database file does not exist. Move it back or choose another location.",
       "databaseBusy": "The database is in use. Close the other app and try again.",
-      "databaseInvalid": "That file is not a supported Wealthfolio database."
+      "databaseInvalid": "That file is not a supported Wealthfolio database.",
+      "databaseWrite": "Wealthfolio could not write to that location. Choose a folder you can write to and try again."
     },
     "continueWith": "Continue with {{name}}",
     "openDatabaseFile": "Open database file…",

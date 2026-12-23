@@ -519,7 +519,8 @@
       "databaseLocation": "プロフィールのデータフォルダー外にあるデータベースファイルを選んでください。",
       "databaseMissing": "データベースファイルが存在しません。元の場所に戻すか、別の保存場所を選んでください。",
       "databaseBusy": "データベースは使用中です。他のアプリを閉じて再試行してください。",
-      "databaseInvalid": "そのファイルはサポートされている Wealthfolio データベースではありません。"
+      "databaseInvalid": "そのファイルはサポートされている Wealthfolio データベースではありません。",
+      "databaseWrite": "その場所に書き込めませんでした。書き込み可能なフォルダーを選んで再試行してください。"
     },
     "continueWith": "{{name}} で続行",
     "openDatabaseFile": "データベースファイルを開く…",
